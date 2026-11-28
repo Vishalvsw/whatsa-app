@@ -1,0 +1,515 @@
+import crypto from 'crypto';
+import { Router } from 'express';
+import {
+  ForgotPasswordSchema,
+  LoginSchema,
+  RegisterSchema,
+  ResetPasswordSchema,
+  VerifyEmailSchema,
+} from '../../../../../packages/validation/index.ts';
+import { envConfig } from '../../config/env.ts';
+import {
+  clearSessionCookie,
+  createRateLimiter,
+  getClientIp,
+  parseDeviceLabel,
+  requireAuth,
+  resolveOptionalSession,
+  setSessionCookie,
+  type AuthenticatedRequest,
+} from '../../middleware/security.ts';
+import {
+  addNotification,
+  getTenantDb,
+  hashPassword,
+  hashToken,
+  listUserWorkspaces,
+  makeId,
+  recordAuditLog,
+  sanitizePublicUser,
+  saveTenantDb,
+  verifyPassword,
+} from '../../store/tenantStore.ts';
+
+export const authRouter = Router();
+const authRateLimiter = createRateLimiter({ windowMs: 60_000, max: 30, keyPrefix: 'auth' });
+
+function issueSessionForUser(req: AuthenticatedRequest, res: ResponseLike, userId: string, activeWorkspaceId: string | null) {
+  const db = getTenantDb();
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const csrfToken = crypto.randomBytes(16).toString('hex');
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + envConfig.sessionTtlMs).toISOString();
+  const ua = req.headers['user-agent'] || 'Unknown Client';
+
+  const session = {
+    id: makeId('ses'),
+    tokenHash: hashToken(rawToken),
+    csrfToken,
+    userId,
+    activeWorkspaceId,
+    deviceLabel: parseDeviceLabel(ua),
+    ipAddress: getClientIp(req),
+    userAgent: String(ua).slice(0, 180),
+    createdAt: now.toISOString(),
+    lastSeenAt: now.toISOString(),
+    expiresAt,
+    revokedAt: null,
+  };
+
+  db.sessions.unshift(session);
+  setSessionCookie(res as never, req, rawToken);
+  return { session, rawToken, csrfToken };
+}
+
+type ResponseLike = import('express').Response;
+
+authRouter.post('/register', authRateLimiter, (req: AuthenticatedRequest, res) => {
+  const parsed = RegisterSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid registration payload' });
+    return;
+  }
+
+  const { fullName, email, password, organizationName, businessType, timezone } = parsed.data;
+  const db = getTenantDb();
+  const normalizedEmail = email.toLowerCase();
+
+  if (db.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+    res.status(409).json({ error: 'An account with this work email already exists.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const userId = makeId('usr');
+  const orgId = makeId('org');
+  const wsId = makeId('ws');
+
+  const user = {
+    id: userId,
+    email: normalizedEmail,
+    fullName,
+    passwordHash: hashPassword(password),
+    emailVerified: false,
+    authProvider: 'PASSWORD' as const,
+    firebaseUid: null,
+    timezone,
+    platformRole: 'USER' as const,
+    createdAt: now,
+  };
+
+  const slug =
+    organizationName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48) || 'vsw-org';
+
+  db.users.unshift(user);
+  db.organizations.unshift({
+    id: orgId,
+    name: organizationName,
+    slug: `${slug}-${orgId.slice(-4)}`,
+    ownerUserId: userId,
+    planTier: 'STARTER',
+    status: 'ACTIVE',
+    createdAt: now,
+  });
+  db.workspaces.unshift({
+    id: wsId,
+    organizationId: orgId,
+    name: organizationName,
+    businessType,
+    timezone,
+    countryCode: 'IN',
+    website: null,
+    supportPhone: null,
+    isDemo: false,
+    createdAt: now,
+    updatedAt: now,
+  });
+  db.memberships.unshift({
+    id: makeId('mem'),
+    workspaceId: wsId,
+    organizationId: orgId,
+    userId,
+    role: 'BUSINESS_OWNER',
+    status: 'ACTIVE',
+    createdAt: now,
+  });
+
+  const rawVerifyToken = crypto.randomBytes(20).toString('hex');
+  db.emailVerifyTokens.unshift({
+    id: makeId('evf'),
+    userId,
+    email: normalizedEmail,
+    tokenHash: hashToken(rawVerifyToken),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    usedAt: null,
+  });
+
+  const { session, rawToken, csrfToken } = issueSessionForUser(req, res, userId, wsId);
+
+  recordAuditLog({
+    workspaceId: wsId,
+    actorUserId: userId,
+    actorEmail: normalizedEmail,
+    action: 'AUTH_REGISTER',
+    resourceType: 'USER',
+    resourceId: userId,
+    metadata: { businessType, organizationName },
+    ipAddress: getClientIp(req),
+  });
+
+  addNotification({
+    workspaceId: wsId,
+    title: 'Welcome to VSW Campaign AI',
+    message: `Workspace "${organizationName}" created. Verify your email to unlock full team workflows.`,
+    category: 'WORKSPACE',
+  });
+
+  saveTenantDb();
+
+  res.status(201).json({
+    user: sanitizePublicUser(user),
+    token: rawToken,
+    csrfToken,
+    sessionId: session.id,
+    activeWorkspaceId: wsId,
+    workspaces: listUserWorkspaces(userId),
+    emailVerification: {
+      sent: envConfig.smtpConfigured,
+      deliveryMode: envConfig.smtpConfigured ? 'SMTP' : 'SANDBOX_PREVIEW',
+      previewToken: envConfig.smtpConfigured ? undefined : rawVerifyToken,
+    },
+  });
+});
+
+authRouter.post('/login', authRateLimiter, (req: AuthenticatedRequest, res) => {
+  const parsed = LoginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid credentials' });
+    return;
+  }
+
+  const db = getTenantDb();
+  const normalizedEmail = parsed.data.email.toLowerCase();
+  const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
+  if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
+    res.status(401).json({ error: 'Invalid email or password.' });
+    return;
+  }
+
+  const workspaces = listUserWorkspaces(user.id);
+  const activeWorkspaceId = workspaces[0]?.id ?? null;
+  const { session, rawToken, csrfToken } = issueSessionForUser(req, res, user.id, activeWorkspaceId);
+
+  recordAuditLog({
+    workspaceId: activeWorkspaceId,
+    actorUserId: user.id,
+    actorEmail: user.email,
+    action: 'AUTH_LOGIN',
+    resourceType: 'SESSION',
+    resourceId: session.id,
+    metadata: { device: session.deviceLabel },
+    ipAddress: getClientIp(req),
+  });
+  saveTenantDb();
+
+  res.json({
+    user: sanitizePublicUser(user),
+    token: rawToken,
+    csrfToken,
+    sessionId: session.id,
+    activeWorkspaceId,
+    workspaces,
+  });
+});
+
+authRouter.post('/google', authRateLimiter, (req: AuthenticatedRequest, res) => {
+  const { firebaseUid, email, fullName, emailVerified } = req.body || {};
+  if (!firebaseUid || !email || typeof email !== 'string') {
+    res.status(400).json({ error: 'Google account identity (firebaseUid, email) is required.' });
+    return;
+  }
+
+  const db = getTenantDb();
+  const normalizedEmail = email.trim().toLowerCase();
+  let user = db.users.find(
+    (u) => u.firebaseUid === firebaseUid || u.email.toLowerCase() === normalizedEmail
+  );
+
+  const now = new Date().toISOString();
+  if (!user) {
+    const userId = makeId('usr');
+    const orgId = makeId('org');
+    const wsId = makeId('ws');
+    const displayName = String(fullName || normalizedEmail.split('@')[0]).trim();
+
+    user = {
+      id: userId,
+      email: normalizedEmail,
+      fullName: displayName,
+      passwordHash: null,
+      emailVerified: Boolean(emailVerified ?? true),
+      authProvider: 'GOOGLE',
+      firebaseUid: String(firebaseUid),
+      timezone: 'Asia/Kolkata',
+      platformRole: normalizedEmail === 'v1suwagaraj@gmail.com' ? 'SUPER_ADMIN' : 'USER',
+      createdAt: now,
+    };
+
+    db.users.unshift(user);
+    db.organizations.unshift({
+      id: orgId,
+      name: `${displayName}'s Workspace`,
+      slug: `ws-${orgId.slice(-6)}`,
+      ownerUserId: userId,
+      planTier: 'STARTER',
+      status: 'ACTIVE',
+      createdAt: now,
+    });
+    db.workspaces.unshift({
+      id: wsId,
+      organizationId: orgId,
+      name: `${displayName}'s Workspace`,
+      businessType: 'GENERAL',
+      timezone: 'Asia/Kolkata',
+      countryCode: 'IN',
+      website: null,
+      supportPhone: null,
+      isDemo: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    db.memberships.unshift({
+      id: makeId('mem'),
+      workspaceId: wsId,
+      organizationId: orgId,
+      userId,
+      role: user.platformRole === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'BUSINESS_OWNER',
+      status: 'ACTIVE',
+      createdAt: now,
+    });
+  } else {
+    user.firebaseUid = String(firebaseUid);
+    if (emailVerified) user.emailVerified = true;
+  }
+
+  const workspaces = listUserWorkspaces(user.id);
+  const activeWorkspaceId = workspaces[0]?.id ?? null;
+  const { session, rawToken, csrfToken } = issueSessionForUser(req, res, user.id, activeWorkspaceId);
+
+  recordAuditLog({
+    workspaceId: activeWorkspaceId,
+    actorUserId: user.id,
+    actorEmail: user.email,
+    action: 'AUTH_GOOGLE_LOGIN',
+    resourceType: 'SESSION',
+    resourceId: session.id,
+    ipAddress: getClientIp(req),
+  });
+  saveTenantDb();
+
+  res.json({
+    user: sanitizePublicUser(user),
+    token: rawToken,
+    csrfToken,
+    sessionId: session.id,
+    activeWorkspaceId,
+    workspaces,
+  });
+});
+
+authRouter.get('/me', (req: AuthenticatedRequest, res) => {
+  const resolved = resolveOptionalSession(req);
+  if (!resolved) {
+    res.status(401).json({ error: 'Not authenticated' });
+    return;
+  }
+  const workspaces = listUserWorkspaces(resolved.user.id);
+  const activeWorkspaceId =
+    resolved.session.activeWorkspaceId && workspaces.some((w) => w.id === resolved.session.activeWorkspaceId)
+      ? resolved.session.activeWorkspaceId
+      : workspaces[0]?.id ?? null;
+
+  res.json({
+    user: sanitizePublicUser(resolved.user),
+    csrfToken: resolved.session.csrfToken,
+    sessionId: resolved.session.id,
+    activeWorkspaceId,
+    workspaces,
+  });
+});
+
+authRouter.post('/logout', requireAuth, (req: AuthenticatedRequest, res) => {
+  if (req.authSession && req.authUser) {
+    req.authSession.revokedAt = new Date().toISOString();
+    recordAuditLog({
+      workspaceId: req.authSession.activeWorkspaceId,
+      actorUserId: req.authUser.id,
+      actorEmail: req.authUser.email,
+      action: 'AUTH_LOGOUT',
+      resourceType: 'SESSION',
+      resourceId: req.authSession.id,
+      ipAddress: getClientIp(req),
+    });
+    saveTenantDb();
+  }
+  clearSessionCookie(res, req);
+  res.json({ ok: true });
+});
+
+authRouter.post('/forgot-password', authRateLimiter, (req: AuthenticatedRequest, res) => {
+  const parsed = ForgotPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Valid email is required' });
+    return;
+  }
+  const db = getTenantDb();
+  const email = parsed.data.email.toLowerCase();
+  const user = db.users.find((u) => u.email.toLowerCase() === email);
+
+  let previewToken: string | undefined;
+  if (user) {
+    const rawToken = crypto.randomBytes(20).toString('hex');
+    db.passwordResetTokens.unshift({
+      id: makeId('pwr'),
+      userId: user.id,
+      email,
+      tokenHash: hashToken(rawToken),
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+      usedAt: null,
+    });
+    saveTenantDb();
+    if (!envConfig.smtpConfigured) {
+      previewToken = rawToken;
+    }
+  }
+
+  res.json({
+    ok: true,
+    deliveryMode: envConfig.smtpConfigured ? 'SMTP' : 'SANDBOX_PREVIEW',
+    message: envConfig.smtpConfigured
+      ? 'If an account exists for that email, a reset link has been sent.'
+      : 'SMTP is not configured in this sandbox. Use the generated reset token below to test password reset.',
+    previewToken,
+  });
+});
+
+authRouter.post('/reset-password', authRateLimiter, (req: AuthenticatedRequest, res) => {
+  const parsed = ResetPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid reset request' });
+    return;
+  }
+  const db = getTenantDb();
+  const tokenHash = hashToken(parsed.data.token);
+  const nowMs = Date.now();
+  const record = db.passwordResetTokens.find(
+    (t) => t.tokenHash === tokenHash && !t.usedAt && new Date(t.expiresAt).getTime() > nowMs
+  );
+  if (!record) {
+    res.status(400).json({ error: 'Reset token is invalid or expired.' });
+    return;
+  }
+  const user = db.users.find((u) => u.id === record.userId);
+  if (!user) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  record.usedAt = nowIso;
+  user.passwordHash = hashPassword(parsed.data.password);
+  for (const ses of db.sessions) {
+    if (ses.userId === user.id && !ses.revokedAt) {
+      ses.revokedAt = nowIso;
+    }
+  }
+  recordAuditLog({
+    workspaceId: null,
+    actorUserId: user.id,
+    actorEmail: user.email,
+    action: 'AUTH_PASSWORD_RESET',
+    resourceType: 'USER',
+    resourceId: user.id,
+    ipAddress: getClientIp(req),
+  });
+  saveTenantDb();
+  res.json({ ok: true, message: 'Password updated. Please sign in with your new password.' });
+});
+
+authRouter.post('/verify-email', authRateLimiter, (req: AuthenticatedRequest, res) => {
+  const parsed = VerifyEmailSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Verification token required' });
+    return;
+  }
+  const db = getTenantDb();
+  const tokenHash = hashToken(parsed.data.token);
+  const nowMs = Date.now();
+  const record = db.emailVerifyTokens.find(
+    (t) => t.tokenHash === tokenHash && !t.usedAt && new Date(t.expiresAt).getTime() > nowMs
+  );
+  if (!record) {
+    res.status(400).json({ error: 'Verification token is invalid or expired.' });
+    return;
+  }
+  const user = db.users.find((u) => u.id === record.userId);
+  if (!user) {
+    res.status(404).json({ error: 'User not found' });
+    return;
+  }
+  record.usedAt = new Date().toISOString();
+  user.emailVerified = true;
+  saveTenantDb();
+  res.json({ ok: true, user: sanitizePublicUser(user) });
+});
+
+authRouter.get('/sessions', requireAuth, (req: AuthenticatedRequest, res) => {
+  const db = getTenantDb();
+  const nowMs = Date.now();
+  const sessions = db.sessions
+    .filter(
+      (s) =>
+        s.userId === req.authUser!.id &&
+        !s.revokedAt &&
+        new Date(s.expiresAt).getTime() > nowMs
+    )
+    .map((s) => ({
+      id: s.id,
+      userId: s.userId,
+      activeWorkspaceId: s.activeWorkspaceId,
+      deviceLabel: s.deviceLabel,
+      ipAddress: s.ipAddress,
+      userAgent: s.userAgent,
+      createdAt: s.createdAt,
+      lastSeenAt: s.lastSeenAt,
+      expiresAt: s.expiresAt,
+      isCurrent: s.id === req.authSession!.id,
+    }));
+  res.json(sessions);
+});
+
+authRouter.delete('/sessions/:sessionId', requireAuth, (req: AuthenticatedRequest, res) => {
+  const db = getTenantDb();
+  const target = db.sessions.find(
+    (s) => s.id === req.params.sessionId && s.userId === req.authUser!.id && !s.revokedAt
+  );
+  if (!target) {
+    res.status(404).json({ error: 'Session not found' });
+    return;
+  }
+  target.revokedAt = new Date().toISOString();
+  recordAuditLog({
+    workspaceId: req.authSession!.activeWorkspaceId,
+    actorUserId: req.authUser!.id,
+    actorEmail: req.authUser!.email,
+    action: 'SESSION_REVOKED',
+    resourceType: 'SESSION',
+    resourceId: target.id,
+    ipAddress: getClientIp(req),
+  });
+  saveTenantDb();
+  res.json({ ok: true });
+});

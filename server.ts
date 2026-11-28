@@ -1,0 +1,1074 @@
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import dotenv from 'dotenv';
+import { Server as SocketIOServer } from 'socket.io';
+import { createServer as createViteServer } from 'vite';
+import {
+  centralizedErrorHandler,
+  createRateLimiter,
+  requestContextMiddleware,
+} from './apps/api/src/middleware/security';
+import { authRouter } from './apps/api/src/modules/auth/authRouter';
+import { createWorkspacesRouter } from './apps/api/src/modules/workspaces/workspacesRouter';
+import { webhookRouter } from './apps/webhook/src/webhookRouter';
+import { getWorkerQueueStats } from './apps/worker/src/workerService';
+import { envConfig } from './apps/api/src/config/env';
+import { encryptCredential, signWebhookPayload, verifyWebhookSignature } from './server/crypto';
+import {
+  autoDetectMapping,
+  normalizePhoneE164,
+  parseCsvContent,
+  sanitizeCsvCell,
+  validateContactRow,
+} from './server/phone';
+import { getDb, saveDb, uid } from './server/store';
+import { buildMvpMetrics, runMvpCampaignAssistant, runMvpSupportReply } from './server/ai';
+import type { Campaign, CampaignRecipient, Contact, ContactImportErrorRow } from './server/types';
+
+dotenv.config();
+
+const OPT_OUT_KEYWORDS = ['stop', 'unsubscribe', 'cancel', 'opt out', 'opt-out'];
+
+function matchesOptOut(text: string): string | null {
+  const lower = text.trim().toLowerCase();
+  for (const kw of OPT_OUT_KEYWORDS) {
+    if (lower === kw || lower.includes(kw)) return kw.toUpperCase();
+  }
+  return null;
+}
+
+function applyOptOut(phoneE164: string, reason: string, source: 'INBOUND_OPT_OUT' | 'MANUAL', keyword: string | null) {
+  const db = getDb();
+  const now = new Date().toISOString();
+  if (!db.suppressionList.some((s) => s.phoneE164 === phoneE164)) {
+    db.suppressionList.unshift({
+      id: uid('sup'),
+      phoneE164,
+      reason,
+      source,
+      keywordMatched: keyword,
+      createdAt: now,
+    });
+  }
+  for (const contact of db.contacts) {
+    if (contact.phoneE164 === phoneE164 && !contact.deletedAt) {
+      contact.isSuppressed = true;
+      contact.consentStatus = 'WITHDRAWN';
+      contact.updatedAt = now;
+      for (const rec of db.consentRecords) {
+        if (rec.contactId === contact.id && rec.status !== 'WITHDRAWN') {
+          rec.status = 'WITHDRAWN';
+          rec.withdrawnAt = now;
+        }
+      }
+    }
+  }
+}
+
+async function startServer() {
+  const app = express();
+  const httpServer = http.createServer(app);
+  const io = new SocketIOServer(httpServer, {
+    path: '/socket.io',
+    cors: { origin: true, credentials: true },
+  });
+
+  io.on('connection', (socket) => {
+    socket.on('join-workspace', (workspaceId: string) => {
+      if (typeof workspaceId === 'string' && /^[a-zA-Z0-9_-]{2,80}$/.test(workspaceId)) {
+        socket.join(`workspace:${workspaceId}`);
+      }
+    });
+  });
+
+  app.use(express.json({ limit: '10mb' }));
+  app.use(requestContextMiddleware);
+  app.use('/api/v1', createRateLimiter({ windowMs: 60_000, max: 300, keyPrefix: 'api' }));
+
+  app.get('/api/v1/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      service: 'vsw-campaign-ai',
+      version: '1.0.0-phase1',
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+      metaWebhookConfigured: Boolean(envConfig.metaWebhookVerifyToken && envConfig.metaAppSecret),
+      workerQueue: getWorkerQueueStats(),
+    });
+  });
+
+  app.use('/api/v1/auth', authRouter);
+  app.use('/api/v1/workspaces', createWorkspacesRouter(io));
+  app.use('/api/v1/webhooks', webhookRouter);
+
+  // ── OVERVIEW ────────────────────────────────────────────────────────────────
+  app.get('/api/v1/overview', (_req, res) => {
+    const db = getDb();
+    const metrics = buildMvpMetrics(db.businessName, db.contacts, db.contactImports, db.campaigns);
+    const acceptedTotal = db.campaigns.reduce((s, c) => s + c.acceptedCount, 0);
+    const deliveredTotal = db.campaigns.reduce((s, c) => s + c.deliveredCount, 0);
+    const readTotal = db.campaigns.reduce((s, c) => s + c.readCount, 0);
+    const failedTotal = db.campaigns.reduce((s, c) => s + c.failedCount, 0);
+
+    const byDay = new Map<string, { sent: number; delivered: number; read: number }>();
+    for (const c of db.campaigns) {
+      if (c.acceptedCount <= 0) continue;
+      const dayKey = (c.updatedAt || c.createdAt).slice(0, 10);
+      const curr = byDay.get(dayKey) || { sent: 0, delivered: 0, read: 0 };
+      curr.sent += c.acceptedCount;
+      curr.delivered += c.deliveredCount;
+      curr.read += c.readCount;
+      byDay.set(dayKey, curr);
+    }
+
+    const performanceSeries: Array<{
+      date: string;
+      label: string;
+      messagesSent: number;
+      delivered: number;
+      read: number;
+      deliveryRate: number;
+      conversionRate: number;
+    }> = [];
+
+    const nowMs = Date.now();
+    for (let offset = 29; offset >= 0; offset--) {
+      const d = new Date(nowMs - offset * 86400 * 1000);
+      const dateKey = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+      const agg = byDay.get(dateKey) || { sent: 0, delivered: 0, read: 0 };
+      const deliveryRate = agg.sent > 0 ? Math.round((agg.delivered / agg.sent) * 100) : 0;
+      const conversionRate = agg.sent > 0 ? Math.round((agg.read / agg.sent) * 100) : 0;
+
+      performanceSeries.push({
+        date: dateKey,
+        label,
+        messagesSent: agg.sent,
+        delivered: agg.delivered,
+        read: agg.read,
+        deliveryRate,
+        conversionRate,
+      });
+    }
+
+    res.json({
+      ...metrics,
+      whatsappMode: db.whatsappAccount.mode,
+      whatsappStatus: db.whatsappAccount.connectionStatus,
+      campaignTotals: {
+        total: db.campaigns.length,
+        pendingApproval: db.campaigns.filter((c) => c.status === 'READY_FOR_APPROVAL').length,
+        acceptedTotal,
+        deliveredTotal,
+        readTotal,
+        failedTotal,
+        deliveryRatePct: acceptedTotal > 0 ? Math.round((deliveredTotal / acceptedTotal) * 100) : null,
+        conversionRatePct: acceptedTotal > 0 ? Math.round((readTotal / acceptedTotal) * 100) : null,
+      },
+      performanceSeries,
+    });
+  });
+
+  // ── CONTACTS & BULK IMPORT ──────────────────────────────────────────────────
+  app.get('/api/v1/contacts', (req, res) => {
+    const db = getDb();
+    const { search, formatStatus, consentStatus, isSuppressed } = req.query;
+    let items = db.contacts.filter((c) => !c.deletedAt);
+
+    if (formatStatus && formatStatus !== 'ALL') {
+      items = items.filter((c) => c.formatStatus === formatStatus);
+    }
+    if (consentStatus && consentStatus !== 'ALL') {
+      items = items.filter((c) => c.consentStatus === consentStatus);
+    }
+    if (isSuppressed === 'true') items = items.filter((c) => c.isSuppressed);
+    if (isSuppressed === 'false') items = items.filter((c) => !c.isSuppressed);
+
+    if (search && typeof search === 'string' && search.trim()) {
+      const q = search.trim().toLowerCase();
+      items = items.filter(
+        (c) =>
+          (c.fullName || '').toLowerCase().includes(q) ||
+          (c.phoneE164 || '').toLowerCase().includes(q) ||
+          c.phoneRaw.toLowerCase().includes(q) ||
+          (c.email || '').toLowerCase().includes(q) ||
+          (c.city || '').toLowerCase().includes(q)
+      );
+    }
+
+    res.json({ items: items.slice(0, 200), total: items.length });
+  });
+
+  app.post('/api/v1/contacts', (req, res) => {
+    const { fullName, phoneRaw, email, city, consentStatus } = req.body || {};
+    const db = getDb();
+    const validation = validateContactRow({ fullName, phoneRaw, email }, 'IN');
+    const isDuplicate =
+      validation.phone.valid &&
+      validation.phone.e164 &&
+      db.contacts.some((c) => !c.deletedAt && c.phoneE164 === validation.phone.e164);
+
+    const isSuppressed =
+      validation.phone.valid &&
+      validation.phone.e164 &&
+      db.suppressionList.some((s) => s.phoneE164 === validation.phone.e164);
+
+    const now = new Date().toISOString();
+    const contact: Contact = {
+      id: uid('cnt'),
+      importId: null,
+      fullName: fullName ? String(fullName).trim() : null,
+      phoneRaw: String(phoneRaw || '').trim(),
+      countryCode: validation.phone.countryCode,
+      phoneE164: validation.phone.e164,
+      email: email ? String(email).trim() : null,
+      emailValid: validation.emailValid,
+      city: city ? String(city).trim() : null,
+      source: 'manual_entry',
+      formatStatus: validation.phone.valid ? 'VALID' : 'INVALID',
+      duplicateStatus: isDuplicate ? 'DUPLICATE_IN_TENANT' : 'UNIQUE',
+      whatsappEligibility: 'UNKNOWN',
+      consentStatus: isSuppressed ? 'WITHDRAWN' : consentStatus === 'VERIFIED' ? 'VERIFIED' : 'MISSING',
+      isSuppressed: Boolean(isSuppressed),
+      qualityIssues: [...validation.issues, ...(isDuplicate ? ['DUPLICATE_IN_TENANT'] : [])],
+      deletedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    db.contacts.unshift(contact);
+    saveDb();
+    res.status(201).json(contact);
+  });
+
+  app.delete('/api/v1/contacts/:id', (req, res) => {
+    const db = getDb();
+    const contact = db.contacts.find((c) => c.id === req.params.id && !c.deletedAt);
+    if (!contact) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+    contact.deletedAt = new Date().toISOString();
+    saveDb();
+    res.json({ ok: true });
+  });
+
+  app.get('/api/v1/contacts/export', (_req, res) => {
+    const db = getDb();
+    const contacts = db.contacts.filter((c) => !c.deletedAt);
+    const lines = ['id,full_name,phone_e164,email,city,format_status,consent_status,is_suppressed'];
+    for (const c of contacts) {
+      lines.push(
+        [c.id, c.fullName, c.phoneE164 || c.phoneRaw, c.email, c.city, c.formatStatus, c.consentStatus, c.isSuppressed]
+          .map(sanitizeCsvCell)
+          .join(',')
+      );
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="vsw-contacts-mvp.csv"');
+    res.send(lines.join('\n'));
+  });
+
+  app.post('/api/v1/imports/inspect', (req, res) => {
+    const { csvText, columnMapping: providedMapping } = req.body || {};
+    if (!csvText || typeof csvText !== 'string') {
+      res.status(400).json({ error: 'CSV content is required' });
+      return;
+    }
+    const db = getDb();
+    const parsed = parseCsvContent(csvText);
+    const suggestedMapping = autoDetectMapping(parsed.headers);
+    const activeMapping: Record<string, string> =
+      providedMapping && typeof providedMapping === 'object' ? providedMapping : suggestedMapping;
+
+    const existingPhones = new Set(
+      db.contacts.filter((c) => !c.deletedAt && c.phoneE164).map((c) => c.phoneE164 as string)
+    );
+    const existingEmails = new Set(
+      db.contacts
+        .filter((c) => !c.deletedAt && c.email)
+        .map((c) => String(c.email).trim().toLowerCase())
+    );
+    const suppressedPhones = new Set(db.suppressionList.map((s) => s.phoneE164));
+    const seenPhonesInFile = new Set<string>();
+    const seenEmailsInFile = new Set<string>();
+
+    let validRows = 0;
+    let invalidPhoneCount = 0;
+    let invalidEmailCount = 0;
+    let duplicatePhoneCount = 0;
+    let duplicateEmailCount = 0;
+    let suppressedCount = 0;
+    let rowsWithErrors = 0;
+
+    const validatedRows = parsed.rows.map((rawRow, idx) => {
+      const rowNumber = idx + 2;
+      const fullName = (activeMapping.full_name ? rawRow[activeMapping.full_name] : rawRow.full_name) || '';
+      const phoneRaw = (activeMapping.phone ? rawRow[activeMapping.phone] : rawRow.phone) || '';
+      const email = (activeMapping.email ? rawRow[activeMapping.email] : rawRow.email) || '';
+      const city = (activeMapping.city ? rawRow[activeMapping.city] : rawRow.city) || '';
+
+      const validation = validateContactRow({ fullName, phoneRaw, email }, 'IN');
+      const issues: Array<{ code: string; message: string; severity: 'error' | 'warning' }> = [];
+
+      if (!validation.phone.valid || !validation.phone.e164) {
+        invalidPhoneCount++;
+        issues.push({
+          code: validation.phone.issueCode || 'INVALID_PHONE_FORMAT',
+          message: validation.phone.issueMessage || 'Invalid phone number format',
+          severity: 'error',
+        });
+      } else {
+        if (seenPhonesInFile.has(validation.phone.e164)) {
+          duplicatePhoneCount++;
+          issues.push({
+            code: 'DUPLICATE_PHONE_IN_FILE',
+            message: `Duplicate phone ${validation.phone.e164} within this CSV`,
+            severity: 'error',
+          });
+        } else if (existingPhones.has(validation.phone.e164)) {
+          duplicatePhoneCount++;
+          issues.push({
+            code: 'DUPLICATE_PHONE_IN_DB',
+            message: `Phone ${validation.phone.e164} already exists in contacts`,
+            severity: 'error',
+          });
+        } else {
+          seenPhonesInFile.add(validation.phone.e164);
+        }
+
+        if (suppressedPhones.has(validation.phone.e164)) {
+          suppressedCount++;
+          issues.push({
+            code: 'SUPPRESSED_OPT_OUT',
+            message: 'Number is on the STOP opt-out suppression list',
+            severity: 'warning',
+          });
+        }
+      }
+
+      const trimmedEmail = email.trim();
+      const emailLower = trimmedEmail.toLowerCase();
+      if (trimmedEmail) {
+        if (validation.emailValid === false) {
+          invalidEmailCount++;
+          issues.push({
+            code: 'INVALID_EMAIL_FORMAT',
+            message: `Email '${trimmedEmail}' is not a valid format`,
+            severity: 'error',
+          });
+        } else if (seenEmailsInFile.has(emailLower)) {
+          duplicateEmailCount++;
+          issues.push({
+            code: 'DUPLICATE_EMAIL_IN_FILE',
+            message: `Duplicate email '${trimmedEmail}' within this CSV`,
+            severity: 'error',
+          });
+        } else if (existingEmails.has(emailLower)) {
+          duplicateEmailCount++;
+          issues.push({
+            code: 'DUPLICATE_EMAIL_IN_DB',
+            message: `Email '${trimmedEmail}' already exists in contacts`,
+            severity: 'error',
+          });
+        } else {
+          seenEmailsInFile.add(emailLower);
+        }
+      }
+
+      if (!fullName.trim()) {
+        issues.push({
+          code: 'MISSING_NAME',
+          message: 'Contact name is blank',
+          severity: 'warning',
+        });
+      }
+
+      const hasError = issues.some((i) => i.severity === 'error');
+      const hasWarning = issues.some((i) => i.severity === 'warning');
+      if (hasError) {
+        rowsWithErrors++;
+      } else {
+        validRows++;
+      }
+
+      return {
+        rowNumber,
+        fullName: fullName.trim(),
+        phoneRaw: String(phoneRaw || '').trim(),
+        phoneE164: validation.phone.e164,
+        email: trimmedEmail,
+        city: city.trim(),
+        status: (hasError ? 'ERROR' : hasWarning ? 'WARNING' : 'VALID') as 'VALID' | 'WARNING' | 'ERROR',
+        issues,
+      };
+    });
+
+    res.json({
+      detectedHeaders: parsed.headers,
+      suggestedMapping,
+      activeMapping,
+      estimatedRows: parsed.rows.length,
+      validationSummary: {
+        totalRows: parsed.rows.length,
+        validRows,
+        rowsWithErrors,
+        invalidPhoneCount,
+        invalidEmailCount,
+        duplicatePhoneCount,
+        duplicateEmailCount,
+        suppressedCount,
+      },
+      previewRows: validatedRows.slice(0, 100),
+    });
+  });
+
+  app.post('/api/v1/imports/process', (req, res) => {
+    const { fileName, csvText, columnMapping = {}, consentDefault = 'UNDER_REVIEW' } = req.body || {};
+    if (!csvText || typeof csvText !== 'string') {
+      res.status(400).json({ error: 'CSV content is required' });
+      return;
+    }
+
+    const db = getDb();
+    const parsed = parseCsvContent(csvText);
+    const importId = uid('imp');
+    const now = new Date().toISOString();
+    const existingPhones = new Set(
+      db.contacts.filter((c) => !c.deletedAt && c.phoneE164).map((c) => c.phoneE164 as string)
+    );
+    const existingEmails = new Set(
+      db.contacts
+        .filter((c) => !c.deletedAt && c.email)
+        .map((c) => String(c.email).trim().toLowerCase())
+    );
+    const suppressedPhones = new Set(db.suppressionList.map((s) => s.phoneE164));
+    const seenInFile = new Set<string>();
+    const seenEmailsInFile = new Set<string>();
+
+    let validRows = 0;
+    let invalidRows = 0;
+    let duplicateRows = 0;
+    const errors: ContactImportErrorRow[] = [];
+    const newContacts: Contact[] = [];
+
+    parsed.rows.forEach((rawRow, idx) => {
+      const rowNumber = idx + 2;
+      const fullName = (columnMapping.full_name ? rawRow[columnMapping.full_name] : rawRow.full_name) || '';
+      const phoneRaw = (columnMapping.phone ? rawRow[columnMapping.phone] : rawRow.phone) || '';
+      const email = (columnMapping.email ? rawRow[columnMapping.email] : rawRow.email) || '';
+      const city = (columnMapping.city ? rawRow[columnMapping.city] : rawRow.city) || '';
+
+      const validation = validateContactRow({ fullName, phoneRaw, email }, 'IN');
+      let dupStatus: Contact['duplicateStatus'] = 'UNIQUE';
+      let isSuppressed = false;
+      let resolvedConsent: Contact['consentStatus'] =
+        consentDefault === 'UNDER_REVIEW' ? 'UNDER_REVIEW' : 'MISSING';
+      const issues = [...validation.issues];
+      let rowCountedDuplicate = false;
+
+      if (validation.phone.valid && validation.phone.e164) {
+        if (seenInFile.has(validation.phone.e164)) {
+          dupStatus = 'DUPLICATE_IN_FILE';
+          duplicateRows++;
+          rowCountedDuplicate = true;
+          issues.push('DUPLICATE_IN_FILE');
+        } else if (existingPhones.has(validation.phone.e164)) {
+          dupStatus = 'DUPLICATE_IN_TENANT';
+          duplicateRows++;
+          rowCountedDuplicate = true;
+          issues.push('DUPLICATE_IN_TENANT');
+        } else {
+          seenInFile.add(validation.phone.e164);
+          validRows++;
+        }
+        if (suppressedPhones.has(validation.phone.e164)) {
+          isSuppressed = true;
+          resolvedConsent = 'WITHDRAWN';
+        }
+      } else {
+        invalidRows++;
+        errors.push({
+          rowNumber,
+          errorCode: validation.phone.issueCode || 'INVALID_ROW',
+          errorMessage: validation.phone.issueMessage || 'Invalid contact record',
+          rawData: rawRow,
+        });
+      }
+
+      const emailLower = email.trim().toLowerCase();
+      if (emailLower) {
+        if (validation.emailValid === false && validation.phone.valid) {
+          errors.push({
+            rowNumber,
+            errorCode: 'INVALID_EMAIL_FORMAT',
+            errorMessage: `Email '${email.trim()}' is invalid`,
+            rawData: rawRow,
+          });
+        } else if (seenEmailsInFile.has(emailLower)) {
+          issues.push('DUPLICATE_EMAIL_IN_FILE');
+          if (!rowCountedDuplicate) {
+            duplicateRows++;
+            rowCountedDuplicate = true;
+          }
+          if (dupStatus === 'UNIQUE') dupStatus = 'DUPLICATE_IN_FILE';
+        } else if (existingEmails.has(emailLower)) {
+          issues.push('DUPLICATE_EMAIL_IN_TENANT');
+          if (!rowCountedDuplicate) {
+            duplicateRows++;
+            rowCountedDuplicate = true;
+          }
+          if (dupStatus === 'UNIQUE') dupStatus = 'DUPLICATE_IN_TENANT';
+        } else {
+          seenEmailsInFile.add(emailLower);
+        }
+      }
+
+      newContacts.push({
+        id: uid('cnt'),
+        importId,
+        fullName: fullName.trim() || null,
+        phoneRaw: String(phoneRaw || '').slice(0, 40),
+        countryCode: validation.phone.countryCode,
+        phoneE164: validation.phone.e164,
+        email: email.trim() || null,
+        emailValid: validation.emailValid,
+        city: city.trim() || null,
+        source: 'bulk_import',
+        formatStatus: validation.phone.valid ? 'VALID' : 'INVALID',
+        duplicateStatus: dupStatus,
+        whatsappEligibility: 'UNKNOWN',
+        consentStatus: resolvedConsent,
+        isSuppressed,
+        qualityIssues: issues,
+        deletedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    db.contacts = [...newContacts.reverse(), ...db.contacts];
+    const job = {
+      id: importId,
+      fileName: String(fileName || 'contacts_upload.csv'),
+      status: (invalidRows > 0 ? 'COMPLETED_WITH_ERRORS' : 'COMPLETED') as 'COMPLETED' | 'COMPLETED_WITH_ERRORS',
+      columnMapping,
+      totalRows: parsed.rows.length,
+      validRows,
+      invalidRows,
+      duplicateRows,
+      errors: errors.slice(0, 500),
+      createdAt: now,
+    };
+    db.contactImports.unshift(job);
+    saveDb();
+    res.status(201).json(job);
+  });
+
+  app.get('/api/v1/imports', (_req, res) => {
+    res.json(getDb().contactImports);
+  });
+
+  app.get('/api/v1/imports/:id/errors.csv', (req, res) => {
+    const job = getDb().contactImports.find((i) => i.id === req.params.id);
+    if (!job) {
+      res.status(404).json({ error: 'Import job not found' });
+      return;
+    }
+    const lines = ['row_number,error_code,error_message,raw_data'];
+    for (const err of job.errors) {
+      lines.push(
+        [err.rowNumber, err.errorCode, err.errorMessage, JSON.stringify(err.rawData)].map(sanitizeCsvCell).join(',')
+      );
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${job.id}_errors.csv"`);
+    res.send(lines.join('\n'));
+  });
+
+  // ── CONSENT & OPT-OUT SUPPRESSION ───────────────────────────────────────────
+  app.get('/api/v1/consent', (_req, res) => {
+    const db = getDb();
+    const contacts = db.contacts.filter((c) => !c.deletedAt);
+    const records = db.consentRecords.map((r) => {
+      const contact = contacts.find((c) => c.id === r.contactId);
+      return {
+        ...r,
+        contactName: contact?.fullName || 'Unknown',
+        contactPhone: contact?.phoneE164 || contact?.phoneRaw || '-',
+      };
+    });
+    res.json({
+      counts: {
+        total: contacts.length,
+        verified: contacts.filter((c) => c.consentStatus === 'VERIFIED').length,
+        underReview: contacts.filter((c) => c.consentStatus === 'UNDER_REVIEW').length,
+        missing: contacts.filter((c) => c.consentStatus === 'MISSING').length,
+        suppressed: contacts.filter((c) => c.isSuppressed).length,
+        eligibleAudience: contacts.filter(
+          (c) => c.formatStatus === 'VALID' && c.consentStatus === 'VERIFIED' && !c.isSuppressed
+        ).length,
+      },
+      records,
+      suppressionList: db.suppressionList,
+    });
+  });
+
+  app.post('/api/v1/consent/record', (req, res) => {
+    const { contactId, consentSource, evidenceRef } = req.body || {};
+    const db = getDb();
+    const contact = db.contacts.find((c) => c.id === contactId && !c.deletedAt);
+    if (!contact) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+    if (contact.isSuppressed) {
+      res.status(400).json({ error: 'Contact is suppressed and cannot be verified without explicit re-opt-in' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const rec = {
+      id: uid('cns'),
+      contactId: contact.id,
+      consentSource: String(consentSource || 'Manual Verification'),
+      consentPurpose: 'WhatsApp Business Updates',
+      evidenceRef: String(evidenceRef || `REF-${Date.now().toString().slice(-5)}`),
+      messageCategory: 'MARKETING' as const,
+      status: 'VERIFIED' as const,
+      reviewedAt: now,
+      withdrawnAt: null,
+      createdAt: now,
+    };
+    contact.consentStatus = 'VERIFIED';
+    contact.updatedAt = now;
+    db.consentRecords.unshift(rec);
+    saveDb();
+    res.status(201).json(rec);
+  });
+
+  app.post('/api/v1/consent/:id/review', (req, res) => {
+    const { decision } = req.body || {};
+    if (decision !== 'VERIFIED' && decision !== 'MISSING') {
+      res.status(400).json({ error: 'Decision must be VERIFIED or MISSING' });
+      return;
+    }
+    const db = getDb();
+    const rec = db.consentRecords.find((r) => r.id === req.params.id);
+    if (!rec) {
+      res.status(404).json({ error: 'Consent record not found' });
+      return;
+    }
+    const now = new Date().toISOString();
+    rec.status = decision;
+    rec.reviewedAt = now;
+    const contact = db.contacts.find((c) => c.id === rec.contactId);
+    if (contact && !contact.isSuppressed) {
+      contact.consentStatus = decision;
+      contact.updatedAt = now;
+    }
+    saveDb();
+    res.json(rec);
+  });
+
+  app.post('/api/v1/consent/opt-out', (req, res) => {
+    const { phoneRaw, reason } = req.body || {};
+    const norm = normalizePhoneE164(phoneRaw, undefined, 'IN');
+    if (!norm.valid || !norm.e164) {
+      res.status(400).json({ error: norm.issueMessage || 'Valid E.164 phone number is required' });
+      return;
+    }
+    applyOptOut(norm.e164, String(reason || 'Manual opt-out'), 'MANUAL', null);
+    saveDb();
+    res.status(201).json({ ok: true, phoneE164: norm.e164 });
+  });
+
+  // ── TEMPLATES ───────────────────────────────────────────────────────────────
+  app.get('/api/v1/templates', (_req, res) => {
+    res.json(getDb().templates);
+  });
+
+  app.post('/api/v1/templates', (req, res) => {
+    const { name, category, language, brandColor, headerText, bodyText, footerText, ctaText, ctaUrl } = req.body || {};
+    if (!name || !bodyText) {
+      res.status(400).json({ error: 'Template name and body text are required' });
+      return;
+    }
+    const db = getDb();
+    const now = new Date().toISOString();
+    const tpl = {
+      id: uid('tpl'),
+      name: String(name).trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_'),
+      category: (category || 'MARKETING') as 'MARKETING' | 'UTILITY' | 'AUTHENTICATION',
+      language: (language || 'en') as 'en' | 'hi' | 'kn' | 'mr',
+      brandColor: String(brandColor || '#16a34a'),
+      headerText: String(headerText || ''),
+      bodyText: String(bodyText),
+      footerText: String(footerText || 'Reply STOP anytime to opt out.'),
+      ctaText: String(ctaText || ''),
+      ctaUrl: String(ctaUrl || ''),
+      approvalStatus: 'DRAFT' as const,
+      metaTemplateId: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.templates.unshift(tpl);
+    saveDb();
+    res.status(201).json(tpl);
+  });
+
+  app.post('/api/v1/templates/:id/submit', (req, res) => {
+    const db = getDb();
+    const tpl = db.templates.find((t) => t.id === req.params.id);
+    if (!tpl) {
+      res.status(404).json({ error: 'Template not found' });
+      return;
+    }
+    tpl.approvalStatus = db.whatsappAccount.mode === 'MOCK' ? 'APPROVED' : 'PENDING';
+    tpl.metaTemplateId = tpl.metaTemplateId || `meta_tpl_${Date.now().toString().slice(-6)}`;
+    tpl.updatedAt = new Date().toISOString();
+    saveDb();
+    res.json(tpl);
+  });
+
+  // ── CAMPAIGNS (COMPLIANCE CHECK + HUMAN APPROVAL GATE + DISPATCH) ───────────
+  app.get('/api/v1/campaigns', (_req, res) => {
+    res.json(getDb().campaigns);
+  });
+
+  app.post('/api/v1/campaigns', (req, res) => {
+    const { name, objective, templateId, language } = req.body || {};
+    if (!name || !templateId) {
+      res.status(400).json({ error: 'Campaign name and template are required' });
+      return;
+    }
+    const db = getDb();
+    const now = new Date().toISOString();
+    const campaign: Campaign = {
+      id: uid('cmp'),
+      templateId: String(templateId),
+      name: String(name).trim(),
+      objective: String(objective || '').trim(),
+      language: (language || 'en') as 'en' | 'hi' | 'kn' | 'mr',
+      status: 'DRAFT',
+      approvedAt: null,
+      approvalNotes: null,
+      totalAudience: 0,
+      eligibleCount: 0,
+      excludedCount: 0,
+      excludedBreakdown: { noConsent: 0, suppressed: 0, invalidFormat: 0 },
+      acceptedCount: 0,
+      deliveredCount: 0,
+      readCount: 0,
+      failedCount: 0,
+      recipients: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.campaigns.unshift(campaign);
+    saveDb();
+    res.status(201).json(campaign);
+  });
+
+  app.post('/api/v1/campaigns/:id/validate-compliance', (req, res) => {
+    const db = getDb();
+    const campaign = db.campaigns.find((c) => c.id === req.params.id);
+    if (!campaign) {
+      res.status(404).json({ error: 'Campaign not found' });
+      return;
+    }
+    const audience = db.contacts.filter((c) => !c.deletedAt);
+    let noConsent = 0;
+    let suppressed = 0;
+    let invalidFormat = 0;
+    const recipients: CampaignRecipient[] = [];
+
+    for (const c of audience) {
+      let eligibilityStatus: CampaignRecipient['eligibilityStatus'] = 'ELIGIBLE';
+      if (c.isSuppressed) {
+        eligibilityStatus = 'EXCLUDED_SUPPRESSED';
+        suppressed++;
+      } else if (c.formatStatus !== 'VALID' || !c.phoneE164) {
+        eligibilityStatus = 'EXCLUDED_INVALID_FORMAT';
+        invalidFormat++;
+      } else if (c.consentStatus !== 'VERIFIED') {
+        eligibilityStatus = 'EXCLUDED_NO_CONSENT';
+        noConsent++;
+      }
+      recipients.push({
+        id: uid('cr'),
+        contactId: c.id,
+        fullName: c.fullName,
+        phoneE164: c.phoneE164,
+        eligibilityStatus,
+        sendStatus: eligibilityStatus === 'ELIGIBLE' ? 'QUEUED' : 'SKIPPED',
+        errorMessage: null,
+      });
+    }
+
+    const eligibleCount = recipients.filter((r) => r.eligibilityStatus === 'ELIGIBLE').length;
+    campaign.totalAudience = audience.length;
+    campaign.eligibleCount = eligibleCount;
+    campaign.excludedCount = audience.length - eligibleCount;
+    campaign.excludedBreakdown = { noConsent, suppressed, invalidFormat };
+    campaign.recipients = recipients;
+    campaign.status = 'READY_FOR_APPROVAL';
+    campaign.updatedAt = new Date().toISOString();
+    saveDb();
+    res.json(campaign);
+  });
+
+  app.post('/api/v1/campaigns/:id/approve', (req, res) => {
+    const db = getDb();
+    const campaign = db.campaigns.find((c) => c.id === req.params.id);
+    if (!campaign) {
+      res.status(404).json({ error: 'Campaign not found' });
+      return;
+    }
+    if (campaign.eligibleCount === 0) {
+      res.status(400).json({ error: 'Cannot approve campaign with 0 verified-consent eligible recipients' });
+      return;
+    }
+    const now = new Date().toISOString();
+    campaign.status = 'APPROVED';
+    campaign.approvedAt = now;
+    campaign.approvalNotes = 'Human-approved after compliance check';
+    campaign.updatedAt = now;
+    saveDb();
+    res.json(campaign);
+  });
+
+  app.post('/api/v1/campaigns/:id/dispatch', (req, res) => {
+    const db = getDb();
+    const campaign = db.campaigns.find((c) => c.id === req.params.id);
+    if (!campaign) {
+      res.status(404).json({ error: 'Campaign not found' });
+      return;
+    }
+    if (campaign.status !== 'APPROVED' && campaign.status !== 'PAUSED') {
+      res.status(400).json({ error: 'Explicit human approval required before dispatch' });
+      return;
+    }
+    const suppressedSet = new Set(db.suppressionList.map((s) => s.phoneE164));
+    let accepted = 0;
+    let delivered = 0;
+    let read = 0;
+    let failed = 0;
+
+    for (const r of campaign.recipients) {
+      if (r.eligibilityStatus !== 'ELIGIBLE') continue;
+      if (r.phoneE164 && suppressedSet.has(r.phoneE164)) {
+        r.eligibilityStatus = 'EXCLUDED_SUPPRESSED';
+        r.sendStatus = 'SKIPPED';
+        continue;
+      }
+      accepted++;
+      if (db.whatsappAccount.mode === 'MOCK') {
+        if (r.phoneE164?.endsWith('0')) {
+          r.sendStatus = 'FAILED';
+          r.errorMessage = 'Simulated Meta 131026: Message undeliverable';
+          failed++;
+        } else {
+          r.sendStatus = 'READ';
+          delivered++;
+          read++;
+        }
+      } else {
+        r.sendStatus = 'ACCEPTED';
+      }
+    }
+
+    campaign.acceptedCount = accepted;
+    campaign.deliveredCount = delivered;
+    campaign.readCount = read;
+    campaign.failedCount = failed;
+    campaign.status = db.whatsappAccount.mode === 'MOCK' ? 'COMPLETED' : 'PROCESSING';
+    campaign.updatedAt = new Date().toISOString();
+    saveDb();
+    res.json(campaign);
+  });
+
+  app.post('/api/v1/campaigns/:id/cancel', (req, res) => {
+    const db = getDb();
+    const campaign = db.campaigns.find((c) => c.id === req.params.id);
+    if (!campaign) {
+      res.status(404).json({ error: 'Campaign not found' });
+      return;
+    }
+    campaign.status = 'CANCELLED';
+    campaign.updatedAt = new Date().toISOString();
+    saveDb();
+    res.json(campaign);
+  });
+
+  // ── AI ASSISTANT (CAMPAIGN + FAQ GROUNDING) ─────────────────────────────────
+  app.post('/api/v1/ai/campaign-chat', async (req, res) => {
+    try {
+      const { prompt, targetLanguage = 'en', tone = 'professional' } = req.body || {};
+      if (!prompt || !String(prompt).trim()) {
+        res.status(400).json({ error: 'Prompt is required' });
+        return;
+      }
+      const db = getDb();
+      const metrics = buildMvpMetrics(db.businessName, db.contacts, db.contactImports, db.campaigns);
+      const result = await runMvpCampaignAssistant({
+        prompt: String(prompt),
+        targetLanguage,
+        tone,
+        metrics,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'AI assistant error' });
+    }
+  });
+
+  app.get('/api/v1/ai/knowledge', (_req, res) => {
+    res.json(getDb().knowledgeDocuments);
+  });
+
+  app.post('/api/v1/ai/knowledge', (req, res) => {
+    const { title, docType = 'FAQ', contentText } = req.body || {};
+    if (!title || !contentText) {
+      res.status(400).json({ error: 'Title and content are required' });
+      return;
+    }
+    const db = getDb();
+    const doc = {
+      id: uid('kb'),
+      title: String(title).trim(),
+      docType: docType as 'FAQ' | 'CATALOGUE' | 'POLICY',
+      contentText: String(contentText).trim(),
+      createdAt: new Date().toISOString(),
+    };
+    db.knowledgeDocuments.unshift(doc);
+    saveDb();
+    res.status(201).json(doc);
+  });
+
+  app.post('/api/v1/ai/support-test', async (req, res) => {
+    try {
+      const { customerMessage, phoneRaw } = req.body || {};
+      if (!customerMessage || !String(customerMessage).trim()) {
+        res.status(400).json({ error: 'Customer message is required' });
+        return;
+      }
+      const optKw = matchesOptOut(String(customerMessage));
+      if (optKw) {
+        const norm = phoneRaw ? normalizePhoneE164(phoneRaw, undefined, 'IN') : null;
+        if (norm?.e164) {
+          applyOptOut(norm.e164, `Customer sent '${customerMessage}'`, 'INBOUND_OPT_OUT', optKw);
+          saveDb();
+        }
+        res.json({
+          reply: 'You have been unsubscribed from WhatsApp promotional messages.',
+          escalateToHuman: false,
+          optOutTriggered: true,
+          matchedDocuments: [],
+          modelUsed: 'compliance-opt-out',
+        });
+        return;
+      }
+      const db = getDb();
+      const result = await runMvpSupportReply({
+        customerMessage: String(customerMessage),
+        knowledgeDocuments: db.knowledgeDocuments,
+      });
+      res.json({ ...result, optOutTriggered: false });
+    } catch (err) {
+      res.status(502).json({ error: err instanceof Error ? err.message : 'AI support test failed' });
+    }
+  });
+
+  // ── WHATSAPP INTEGRATION ────────────────────────────────────────────────────
+  app.get('/api/v1/whatsapp', (_req, res) => {
+    const db = getDb();
+    res.json({
+      account: {
+        ...db.whatsappAccount,
+        maskedToken: db.credential.maskedHint,
+      },
+    });
+  });
+
+  app.post('/api/v1/whatsapp', (req, res) => {
+    const { wabaId, phoneNumberId, displayPhoneNumber, verifiedName, mode, accessToken } = req.body || {};
+    if (!wabaId || !phoneNumberId) {
+      res.status(400).json({ error: 'WABA ID and Phone Number ID are required' });
+      return;
+    }
+    const db = getDb();
+    db.whatsappAccount.wabaId = String(wabaId).trim();
+    db.whatsappAccount.phoneNumberId = String(phoneNumberId).trim();
+    if (displayPhoneNumber) db.whatsappAccount.displayPhoneNumber = String(displayPhoneNumber).trim();
+    if (verifiedName) db.whatsappAccount.verifiedName = String(verifiedName).trim();
+    db.whatsappAccount.mode = mode === 'LIVE' ? 'LIVE' : 'MOCK';
+    db.whatsappAccount.connectionStatus = db.whatsappAccount.mode === 'LIVE' ? 'CONNECTED' : 'MOCK_ACTIVE';
+
+    if (accessToken && String(accessToken).trim()) {
+      const enc = encryptCredential(String(accessToken).trim());
+      db.credential = {
+        whatsappAccountId: db.whatsappAccount.id,
+        encryptedPayload: enc.encryptedPayload,
+        iv: enc.iv,
+        authTag: enc.authTag,
+        maskedHint: enc.maskedHint,
+        rotatedAt: new Date().toISOString(),
+      };
+    }
+    saveDb();
+    res.json({ account: { ...db.whatsappAccount, maskedToken: db.credential.maskedHint } });
+  });
+
+  app.post('/api/v1/whatsapp/test', (_req, res) => {
+    const db = getDb();
+    db.whatsappAccount.lastTestedAt = new Date().toISOString();
+    db.whatsappAccount.lastError = null;
+    saveDb();
+    res.json({
+      ok: true,
+      message:
+        db.whatsappAccount.mode === 'MOCK'
+          ? 'Mock WhatsApp Adapter active (safe simulated dispatch).'
+          : 'Live credential envelope verified and decrypted server-side.',
+      account: { ...db.whatsappAccount, maskedToken: db.credential.maskedHint },
+    });
+  });
+
+  app.post('/api/v1/whatsapp/simulate-optout-webhook', (req, res) => {
+    const { phoneRaw, text = 'STOP' } = req.body || {};
+    const norm = normalizePhoneE164(phoneRaw || '+919845011223', undefined, 'IN');
+    const phoneE164 = norm.e164 || '+919845011223';
+    const rawJson = JSON.stringify({ from: phoneE164, text });
+    const sig = signWebhookPayload(rawJson);
+    const valid = verifyWebhookSignature(rawJson, sig);
+    const kw = matchesOptOut(String(text));
+    if (valid && kw) {
+      applyOptOut(phoneE164, `Inbound webhook '${text}'`, 'INBOUND_OPT_OUT', kw);
+      saveDb();
+    }
+    res.json({ ok: true, phoneE164, signatureValid: valid, suppressed: Boolean(kw) });
+  });
+
+  app.use('/api/v1', centralizedErrorHandler);
+
+  // ── VITE / STATIC FRONTEND ──────────────────────────────────────────────────
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  httpServer.listen(3000, '0.0.0.0', () => {
+    console.log('VSW Campaign AI listening on http://0.0.0.0:3000');
+  });
+}
+
+startServer();

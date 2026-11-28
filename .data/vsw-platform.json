@@ -1,0 +1,47 @@
+{
+  "users": [],
+  "sessions": [],
+  "passwordResetTokens": [],
+  "emailVerifyTokens": [],
+  "organizations": [
+    {
+      "id": "org_vsw_default",
+      "name": "VSW Data Solutions Demo Org",
+      "slug": "vsw-data-solutions",
+      "ownerUserId": "system",
+      "planTier": "GROWTH",
+      "status": "ACTIVE",
+      "createdAt": "2026-11-28T12:41:56.978Z",
+      "updatedAt": "2026-11-28T12:41:56.978Z"
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "ws_vsw_retail_hub",
+      "organizationId": "org_vsw_default",
+      "name": "VSW Retail Hub",
+      "businessType": "RETAIL",
+      "timezone": "Asia/Kolkata",
+      "countryCode": "IN",
+      "website": "https://vswdatasolutions.example.com",
+      "supportPhone": "+91 80 4123 9000",
+      "isDemo": false,
+      "createdAt": "2026-11-28T12:41:56.978Z",
+      "updatedAt": "2026-11-28T12:41:56.978Z"
+    }
+  ],
+  "memberships": [],
+  "invitations": [],
+  "auditLogs": [],
+  "notifications": [
+    {
+      "id": "ntf_6cd6e9b0ba3e",
+      "workspaceId": "ws_vsw_retail_hub",
+      "title": "Multi-tenant foundation ready",
+      "message": "Role-based workspace access, audit logging, and PWA mode are active.",
+      "category": "WORKSPACE",
+      "read": false,
+      "createdAt": "2026-11-28T12:41:56.978Z"
+    }
+  ]
+}

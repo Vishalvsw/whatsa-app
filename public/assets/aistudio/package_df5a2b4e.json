@@ -1,0 +1,26 @@
+{
+  "name": "vsw-whatsapp-campaign-manager",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VSW AI WhatsApp Campaign Manager — Multi-Tenant SaaS MVP by VSW Data Solutions",
+  "workspaces": [
+    "apps/*",
+    "services/campaign-worker",
+    "packages/*",
+    "database"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "dev:api": "npm --workspace=@vsw/api run dev",
+    "dev:web": "npm --workspace=@vsw/web run dev",
+    "dev:worker": "npm --workspace=@vsw/campaign-worker run dev",
+    "db:generate": "npm --workspace=@vsw/database run generate",
+    "db:migrate": "npm --workspace=@vsw/database run migrate:dev",
+    "db:deploy": "npm --workspace=@vsw/database run migrate:deploy",
+    "db:seed": "npm --workspace=@vsw/database run seed",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

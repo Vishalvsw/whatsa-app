@@ -1,0 +1,6 @@
+{
+  "name": "VSW AI WhatsApp Campaign Manager",
+  "description": "Multi-tenant AI WhatsApp Business Campaign Manager, Contact Intelligence, Consent Compliance, and Customer Support SaaS by VSW Data Solutions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
