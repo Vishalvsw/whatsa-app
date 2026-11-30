@@ -53,7 +53,7 @@ export function Sidebar({ active, onSelect, onOpenPublicPage }: SidebarProps) {
               key={item.id}
               type="button"
               onClick={() => onSelect(item.id)}
-              className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+              className={`w-full flex items-center gap-2.5 px-3 min-h-[44px] md:min-h-[38px] py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap touch-manipulation active:scale-[0.99] ${
                 isActive
                   ? 'bg-emerald-600 text-white'
                   : 'text-slate-700 hover:bg-slate-200/70 hover:text-slate-900'
@@ -68,16 +68,16 @@ export function Sidebar({ active, onSelect, onOpenPublicPage }: SidebarProps) {
 
       <div className="px-4 py-3 border-t border-slate-200 bg-white space-y-2">
         <div className="grid grid-cols-2 gap-1.5 text-[11px] font-medium text-slate-600">
-          <button type="button" onClick={() => onOpenPublicPage('product')} className="text-left hover:text-slate-900">
+          <button type="button" onClick={() => onOpenPublicPage('product')} className="min-h-[36px] text-left hover:text-slate-900 touch-manipulation">
             Product
           </button>
-          <button type="button" onClick={() => onOpenPublicPage('pricing')} className="text-left hover:text-slate-900">
+          <button type="button" onClick={() => onOpenPublicPage('pricing')} className="min-h-[36px] text-left hover:text-slate-900 touch-manipulation">
             Pricing
           </button>
-          <button type="button" onClick={() => onOpenPublicPage('about')} className="text-left hover:text-slate-900">
+          <button type="button" onClick={() => onOpenPublicPage('about')} className="min-h-[36px] text-left hover:text-slate-900 touch-manipulation">
             About
           </button>
-          <button type="button" onClick={() => onOpenPublicPage('policies')} className="text-left hover:text-slate-900">
+          <button type="button" onClick={() => onOpenPublicPage('policies')} className="min-h-[36px] text-left hover:text-slate-900 touch-manipulation">
             Policies
           </button>
         </div>

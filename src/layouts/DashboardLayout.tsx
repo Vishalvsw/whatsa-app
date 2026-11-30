@@ -6,6 +6,7 @@ import {
   Bell,
   Building2,
   Check,
+  ChevronDown,
   ChevronsLeft,
   ChevronsRight,
   CreditCard,
@@ -15,6 +16,7 @@ import {
   ListChecks,
   LogOut,
   Menu,
+  MoreHorizontal,
   Plug,
   Plus,
   Search,
@@ -24,6 +26,7 @@ import {
   Sparkles,
   Users,
   Workflow,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { BUSINESS_TYPE_LABELS, ROLE_LABELS } from '../../packages/shared/index';
@@ -68,11 +71,10 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/app/admin', label: 'Super Admin', icon: ShieldAlert, section: 'account' },
 ];
 
-const MOBILE_TABS = [
+const MOBILE_PRIMARY_TABS = [
   { to: '/app/overview', label: 'Dashboard', icon: LayoutGrid },
-  { to: '/app/bulk-sender', label: 'New', icon: Plus },
   { to: '/app/campaigns', label: 'Campaigns', icon: ListChecks },
-  { to: '/app/templates', label: 'Templates', icon: FileText },
+  { to: '/app/bulk-sender', label: 'New', icon: Plus, isPrimary: true },
   { to: '/app/contacts', label: 'Contacts', icon: Users },
 ];
 
@@ -120,10 +122,13 @@ export function DashboardLayout() {
     ? NAV_ITEMS.filter((i) => i.label.toLowerCase().includes(searchQuery.trim().toLowerCase()))
     : NAV_ITEMS;
 
+  const isMoreTabActive = !MOBILE_PRIMARY_TABS.some((tab) => location.pathname.startsWith(tab.to));
+
   const renderSection = (
     sectionKey: NavItem['section'],
     heading: string | null,
     isCollapsed: boolean,
+    isTouchDrawer = false,
     onNavigate?: () => void
   ) => {
     const items = filteredNav.filter((i) => i.section === sectionKey);
@@ -145,14 +150,18 @@ export function DashboardLayout() {
               onClick={onNavigate}
               title={isCollapsed ? item.label : undefined}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap ${
+                `flex items-center gap-3 px-3 rounded-lg font-medium transition-colors whitespace-nowrap touch-manipulation active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                  isTouchDrawer
+                    ? 'min-h-[44px] py-2.5 text-sm'
+                    : 'min-h-[40px] py-2 text-[13px]'
+                } ${
                   isActive
                     ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-300 hover:bg-white/6 hover:text-white'
+                    : 'text-slate-300 hover:bg-white/6 hover:text-white active:bg-white/10'
                 }`
               }
             >
-              <Icon className="w-4 h-4 shrink-0" />
+              <Icon className={isTouchDrawer ? 'w-[18px] h-[18px] shrink-0' : 'w-4 h-4 shrink-0'} />
               {!isCollapsed && <span className="truncate">{item.label}</span>}
             </NavLink>
           );
@@ -161,17 +170,26 @@ export function DashboardLayout() {
     );
   };
 
-  const renderSidebarNav = (isCollapsed = false, onNavigate?: () => void) => (
+  const renderSidebarNav = (
+    isCollapsed = false,
+    isTouchDrawer = false,
+    onNavigate?: () => void
+  ) => (
     <div className="space-y-4">
-      {renderSection('top', null, isCollapsed, onNavigate)}
-      {renderSection('campaigns', 'Campaigns', isCollapsed, onNavigate)}
-      {renderSection('whatsapp', 'WhatsApp', isCollapsed, onNavigate)}
-      {renderSection('account', 'Account', isCollapsed, onNavigate)}
+      {renderSection('top', null, isCollapsed, isTouchDrawer, onNavigate)}
+      {renderSection('campaigns', 'Campaigns', isCollapsed, isTouchDrawer, onNavigate)}
+      {renderSection('whatsapp', 'WhatsApp', isCollapsed, isTouchDrawer, onNavigate)}
+      {renderSection('account', 'Account', isCollapsed, isTouchDrawer, onNavigate)}
+      {filteredNav.length === 0 && (
+        <div className="px-3 py-6 text-xs text-slate-400 text-center">
+          No pages match &ldquo;{searchQuery}&rdquo;.
+        </div>
+      )}
     </div>
   );
 
   return (
-    <div className="min-h-screen flex bg-[#f8fafc] text-slate-900">
+    <div className="min-h-screen flex bg-[#f8fafc] text-slate-900 overflow-x-hidden">
       {/* Desktop Deep Navy Sidebar */}
       <aside
         className={`hidden md:flex flex-col shrink-0 bg-[#111526] text-slate-200 transition-all duration-200 ${
@@ -179,7 +197,10 @@ export function DashboardLayout() {
         }`}
       >
         <div className="px-4 pt-5 pb-4 border-b border-white/10 flex items-start justify-between gap-2">
-          <Link to="/" className="min-w-0">
+          <Link
+            to="/"
+            className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-md"
+          >
             {collapsed ? (
               <div className="w-9 h-9 rounded-lg bg-emerald-600 flex items-center justify-center font-display font-bold text-white text-sm">
                 VS
@@ -199,23 +220,25 @@ export function DashboardLayout() {
             type="button"
             onClick={() => setCollapsed((c) => !c)}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 rounded-md text-slate-400 hover:bg-white/10 hover:text-white shrink-0"
+            className="h-9 w-9 inline-flex items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
             {collapsed ? <ChevronsRight className="w-4 h-4" /> : <ChevronsLeft className="w-4 h-4" />}
           </button>
         </div>
 
-        <nav className="flex-1 px-3 py-4 overflow-y-auto">{renderSidebarNav(collapsed)}</nav>
+        <nav aria-label="Primary sidebar navigation" className="flex-1 px-3 py-4 overflow-y-auto">
+          {renderSidebarNav(collapsed, false)}
+        </nav>
 
         {!collapsed && (
           <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-400 flex items-center justify-between">
-            <Link to="/" className="hover:text-white transition-colors">
+            <Link to="/" className="py-1 hover:text-white transition-colors">
               Product
             </Link>
-            <Link to="/pricing" className="hover:text-white transition-colors">
+            <Link to="/pricing" className="py-1 hover:text-white transition-colors">
               Pricing
             </Link>
-            <Link to="/policies" className="hover:text-white transition-colors">
+            <Link to="/policies" className="py-1 hover:text-white transition-colors">
               Policies
             </Link>
           </div>
@@ -223,25 +246,117 @@ export function DashboardLayout() {
       </aside>
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 pb-16 md:pb-0">
-        {/* Clean White Top Header */}
-        <header className="h-16 bg-white border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            {/* Mobile Drawer Trigger */}
+      <div className="flex-1 flex flex-col min-w-0 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0">
+        {/* Sticky Responsive Top Header */}
+        <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-2.5 sm:px-6 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+            {/* Mobile Drawer Trigger (44x44 touch target) */}
             <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
               <SheetTrigger
-                aria-label="Open menu"
-                className="md:hidden inline-flex items-center justify-center rounded-md h-9 w-9 text-slate-700 hover:bg-slate-100"
+                aria-label="Open navigation menu"
+                className="md:hidden inline-flex items-center justify-center rounded-lg h-11 w-11 text-slate-700 hover:bg-slate-100 active:bg-slate-200 active:scale-95 transition-transform touch-manipulation shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
               >
                 <Menu className="w-5 h-5" />
               </SheetTrigger>
-              <SheetContent side="left" className="w-64 p-0 bg-[#111526] text-slate-200 border-r-0">
-                <div className="px-4 pt-5 pb-4 border-b border-white/10">
-                  <div className="font-display font-bold text-lg text-white">VSW Campaign AI</div>
-                  <div className="text-[11px] text-slate-400">Marketing Platform</div>
+              <SheetContent
+                side="left"
+                showCloseButton={false}
+                className="w-[82vw] max-w-[310px] p-0 bg-[#111526] text-slate-200 border-r border-white/10 flex flex-col gap-0"
+              >
+                <div className="px-4 pt-4 pb-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                  <Link
+                    to="/"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="min-w-0"
+                  >
+                    <div className="font-display font-bold text-lg text-white truncate">
+                      VSW Campaign AI
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">Marketing Platform</div>
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(false)}
+                    aria-label="Close navigation menu"
+                    className="h-11 w-11 inline-flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 active:bg-white/15 touch-manipulation shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
-                <div className="p-3 overflow-y-auto h-[calc(100vh-4.5rem)]">
-                  {renderSidebarNav(false, () => setMobileMenuOpen(false))}
+
+                {/* Touch-friendly Mobile Nav Search */}
+                <div className="px-3 pt-3 pb-2 shrink-0">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search pages..."
+                      aria-label="Search navigation pages"
+                      className="h-11 pl-9 pr-9 text-sm bg-white/6 border-white/15 text-white placeholder:text-slate-400 focus-visible:ring-emerald-500"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        className="absolute right-1 top-1/2 -translate-y-1/2 h-9 w-9 inline-flex items-center justify-center rounded-md text-slate-400 hover:text-white"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <nav
+                  aria-label="Mobile drawer navigation"
+                  className="flex-1 px-3 py-2 overflow-y-auto overscroll-contain"
+                >
+                  {renderSidebarNav(false, true, () => setMobileMenuOpen(false))}
+                </nav>
+
+                {/* Mobile Drawer Footer Actions */}
+                <div className="p-3 border-t border-white/10 space-y-2 shrink-0 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+                  <div className="flex items-center justify-between gap-1 text-xs text-slate-300">
+                    <Link
+                      to="/"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="min-h-[44px] px-2.5 inline-flex items-center rounded-lg hover:bg-white/8 hover:text-white touch-manipulation"
+                    >
+                      Product
+                    </Link>
+                    <Link
+                      to="/pricing"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="min-h-[44px] px-2.5 inline-flex items-center rounded-lg hover:bg-white/8 hover:text-white touch-manipulation"
+                    >
+                      Pricing
+                    </Link>
+                    <Link
+                      to="/policies"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="min-h-[44px] px-2.5 inline-flex items-center rounded-lg hover:bg-white/8 hover:text-white touch-manipulation"
+                    >
+                      Policies
+                    </Link>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <PWAInstallButton />
+                    {user && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setMobileMenuOpen(false);
+                          await logout();
+                          navigate('/auth/login');
+                        }}
+                        className="flex-1 min-h-[44px] px-3 inline-flex items-center justify-center gap-2 rounded-lg bg-white/8 hover:bg-red-500/20 text-xs font-medium text-red-300 transition-colors touch-manipulation"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        <span>Sign out</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </SheetContent>
             </Sheet>
@@ -249,12 +364,13 @@ export function DashboardLayout() {
             {/* Workspace Switcher */}
             {user && activeWorkspace ? (
               <DropdownMenu>
-                <DropdownMenuTrigger className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-xs font-medium text-slate-900 max-w-[190px] sm:max-w-[240px]">
-                  <Building2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <DropdownMenuTrigger className="inline-flex items-center gap-1.5 sm:gap-2 px-2.5 min-h-[44px] md:min-h-[36px] rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-slate-100 active:bg-slate-200/70 text-xs font-medium text-slate-900 max-w-[140px] sm:max-w-[230px] touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
+                  <Building2 className="w-4 h-4 md:w-3.5 md:h-3.5 text-emerald-600 shrink-0" />
                   <span className="truncate">{activeWorkspace.name}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-64">
-                  <DropdownMenuLabel className="text-xs text-slate-500">
+                <DropdownMenuContent align="start" className="w-68 max-w-[calc(100vw-1rem)]">
+                  <DropdownMenuLabel className="text-xs text-slate-500 py-1.5">
                     Workspaces ({workspaces.length})
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
@@ -262,7 +378,7 @@ export function DashboardLayout() {
                     <DropdownMenuItem
                       key={ws.id}
                       onClick={() => switchWorkspace(ws.id)}
-                      className="flex items-center justify-between text-xs cursor-pointer"
+                      className="flex items-center justify-between text-xs cursor-pointer min-h-[44px] md:min-h-[38px] py-2"
                     >
                       <div className="min-w-0 pr-2">
                         <div className="font-medium text-slate-900 truncate">{ws.name}</div>
@@ -271,21 +387,25 @@ export function DashboardLayout() {
                         </div>
                       </div>
                       {ws.id === activeWorkspace.id && (
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <Check className="w-4 h-4 text-emerald-600 shrink-0" />
                       )}
                     </DropdownMenuItem>
                   ))}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={() => navigate('/onboarding')}
-                    className="text-xs font-medium text-emerald-700 cursor-pointer"
+                    className="text-xs font-medium text-emerald-700 cursor-pointer min-h-[44px] md:min-h-[36px] py-2"
                   >
-                    <Plus className="w-3.5 h-3.5 mr-2" />
+                    <Plus className="w-4 h-4 mr-2" />
                     Create New Workspace
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-            ) : null}
+            ) : (
+              <span className="md:hidden font-display font-bold text-sm text-slate-900 truncate">
+                {currentNav?.label || 'VSW Campaign AI'}
+              </span>
+            )}
 
             {/* Breadcrumbs */}
             <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-400 pl-2 border-l border-slate-200">
@@ -306,31 +426,35 @@ export function DashboardLayout() {
           </div>
 
           {/* Right Header Controls */}
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
             <Link
               to="/app/bulk-sender"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+              aria-label="New Campaign"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] md:min-h-[36px] px-3 sm:px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold transition-all whitespace-nowrap shrink-0 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-1"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>New Campaign</span>
+              <Plus className="w-4 h-4 md:w-3.5 md:h-3.5" />
+              <span className="hidden sm:inline">New Campaign</span>
+              <span className="sm:hidden">New</span>
             </Link>
 
-            <PWAInstallButton />
+            <div className="hidden sm:inline-flex">
+              <PWAInstallButton />
+            </div>
 
             {user ? (
               <>
                 <DropdownMenu>
                   <DropdownMenuTrigger
                     aria-label="Notifications"
-                    className="relative p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    className="relative min-h-[44px] min-w-[44px] md:min-h-[36px] md:min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 active:bg-slate-200/70 hover:text-slate-900 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
                   >
-                    <Bell className="w-4 h-4" />
+                    <Bell className="w-[18px] h-[18px] md:w-4 md:h-4" />
                     {(notificationsQuery.data?.unreadCount || 0) > 0 && (
-                      <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-600" />
+                      <span className="absolute top-2.5 right-2.5 md:top-1.5 md:right-1.5 w-2 h-2 rounded-full bg-emerald-600" />
                     )}
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-80">
-                    <DropdownMenuLabel className="text-xs flex items-center justify-between">
+                  <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-1rem)]">
+                    <DropdownMenuLabel className="text-xs flex items-center justify-between py-1.5">
                       <span>Workspace Notifications</span>
                       <span className="text-slate-400 tabular-nums">
                         {notificationsQuery.data?.unreadCount || 0} unread
@@ -346,7 +470,7 @@ export function DashboardLayout() {
                         <DropdownMenuItem
                           key={ntf.id}
                           onClick={() => !ntf.read && markReadMut.mutate(ntf.id)}
-                          className="flex flex-col items-start gap-0.5 py-2 cursor-pointer"
+                          className="flex flex-col items-start gap-0.5 py-2.5 min-h-[44px] cursor-pointer"
                         >
                           <div className="flex items-center justify-between w-full text-xs">
                             <span className={ntf.read ? 'text-slate-600' : 'font-semibold text-slate-900'}>
@@ -361,7 +485,10 @@ export function DashboardLayout() {
                 </DropdownMenu>
 
                 <DropdownMenu>
-                  <DropdownMenuTrigger className="flex items-center gap-2.5 pl-1 py-1 rounded-lg hover:bg-slate-50 text-left">
+                  <DropdownMenuTrigger
+                    aria-label="Account menu"
+                    className="flex items-center justify-center gap-2.5 min-h-[44px] min-w-[44px] md:min-h-[36px] px-0.5 sm:pl-1.5 sm:pr-1 rounded-lg hover:bg-slate-50 active:bg-slate-100 text-left touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+                  >
                     <div className="hidden sm:block text-right leading-tight">
                       <div className="text-xs font-semibold text-slate-900 max-w-[120px] truncate">
                         {user.fullName}
@@ -374,8 +501,8 @@ export function DashboardLayout() {
                       {getInitials(user.fullName)}
                     </span>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56">
-                    <DropdownMenuLabel className="text-xs">
+                  <DropdownMenuContent align="end" className="w-60 max-w-[calc(100vw-1rem)]">
+                    <DropdownMenuLabel className="text-xs py-1.5">
                       <div className="font-semibold text-slate-900 truncate">{user.fullName}</div>
                       <div className="text-[11px] font-normal text-slate-500 truncate">{user.email}</div>
                       {activeWorkspace && (
@@ -387,16 +514,16 @@ export function DashboardLayout() {
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       onClick={() => navigate('/app/settings/workspace')}
-                      className="text-xs cursor-pointer"
+                      className="text-xs cursor-pointer min-h-[44px] md:min-h-[36px] py-2"
                     >
-                      <Settings className="w-3.5 h-3.5 mr-2" />
+                      <Settings className="w-4 h-4 mr-2" />
                       Workspace & Security
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={() => navigate('/onboarding')}
-                      className="text-xs cursor-pointer"
+                      className="text-xs cursor-pointer min-h-[44px] md:min-h-[36px] py-2"
                     >
-                      <Plus className="w-3.5 h-3.5 mr-2" />
+                      <Plus className="w-4 h-4 mr-2" />
                       New Workspace
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
@@ -405,9 +532,9 @@ export function DashboardLayout() {
                         await logout();
                         navigate('/auth/login');
                       }}
-                      className="text-xs text-red-600 cursor-pointer"
+                      className="text-xs text-red-600 cursor-pointer min-h-[44px] md:min-h-[36px] py-2"
                     >
-                      <LogOut className="w-3.5 h-3.5 mr-2" />
+                      <LogOut className="w-4 h-4 mr-2" />
                       Sign out
                     </DropdownMenuItem>
                   </DropdownMenuContent>
@@ -417,7 +544,7 @@ export function DashboardLayout() {
               <div className="flex items-center gap-2">
                 <Link
                   to="/auth/login"
-                  className="px-3 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900"
+                  className="min-h-[44px] md:min-h-[36px] px-3 inline-flex items-center text-xs font-medium text-slate-700 hover:text-slate-900"
                 >
                   Sign in
                 </Link>
@@ -427,30 +554,82 @@ export function DashboardLayout() {
         </header>
 
         {/* Main Workspace Canvas */}
-        <main className="flex-1 p-4 sm:p-6 lg:px-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-6 lg:px-8 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-white border-t border-slate-200 grid grid-cols-5">
-        {MOBILE_TABS.map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <NavLink
-              key={tab.to}
-              to={tab.to}
-              className={({ isActive }) =>
-                `flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                  isActive ? 'text-emerald-600' : 'text-slate-500'
-                }`
-              }
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </NavLink>
-          );
-        })}
+      {/* Mobile Bottom Thumb-Zone Navigation (4 primary destinations + drawer trigger) */}
+      <nav
+        aria-label="Mobile bottom navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-[env(safe-area-inset-bottom)]"
+      >
+        <div className="grid grid-cols-5 h-15">
+          {MOBILE_PRIMARY_TABS.map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <NavLink
+                key={tab.to}
+                to={tab.to}
+                className={({ isActive }) =>
+                  `relative flex flex-col items-center justify-center gap-1 min-h-[48px] text-[11px] font-medium transition-transform active:scale-95 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600 ${
+                    tab.isPrimary
+                      ? isActive
+                        ? 'text-emerald-700 font-semibold'
+                        : 'text-emerald-600 font-semibold'
+                      : isActive
+                        ? 'text-emerald-600 font-semibold'
+                        : 'text-slate-500 hover:text-slate-800'
+                  }`
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-600"
+                      />
+                    )}
+                    {tab.isPrimary ? (
+                      <span
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                          isActive ? 'bg-emerald-700 text-white' : 'bg-emerald-600 text-white'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </span>
+                    ) : (
+                      <Icon className="w-5 h-5" />
+                    )}
+                    <span className="leading-none">{tab.label}</span>
+                  </>
+                )}
+              </NavLink>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="More navigation options"
+            aria-expanded={mobileMenuOpen}
+            className={`relative flex flex-col items-center justify-center gap-1 min-h-[48px] text-[11px] font-medium transition-transform active:scale-95 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600 ${
+              isMoreTabActive || mobileMenuOpen
+                ? 'text-emerald-600 font-semibold'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            {(isMoreTabActive || mobileMenuOpen) && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0 w-7 h-0.5 rounded-full bg-emerald-600"
+              />
+            )}
+            <MoreHorizontal className="w-5 h-5" />
+            <span className="leading-none">More</span>
+          </button>
+        </div>
       </nav>
 
       <OfflineIndicator />

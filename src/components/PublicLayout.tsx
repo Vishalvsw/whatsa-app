@@ -27,11 +27,11 @@ export function PublicLayout({
     <div className="min-h-screen flex flex-col bg-white text-slate-900">
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-6">
           <button
             type="button"
             onClick={() => onSelectPage('product')}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left"
+            className="min-h-[44px] sm:min-h-0 font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left touch-manipulation"
           >
             VSW Campaign AI
           </button>
@@ -44,7 +44,7 @@ export function PublicLayout({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectPage(item.id)}
-                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                  className={`py-2 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
                     isActive
                       ? 'text-slate-900 border-emerald-700'
                       : 'text-slate-600 border-transparent hover:text-slate-900 hover:border-slate-300'
@@ -56,18 +56,20 @@ export function PublicLayout({
             })}
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
-            <PWAInstallButton />
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="hidden sm:inline-flex">
+              <PWAInstallButton />
+            </div>
             <Link
               to="/auth/login"
-              className="hidden sm:inline-flex px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 whitespace-nowrap"
+              className="hidden sm:inline-flex min-h-[40px] items-center px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 whitespace-nowrap"
             >
               Sign in
             </Link>
             <button
               type="button"
               onClick={onOpenWorkspace}
-              className="px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[44px] sm:min-h-[38px] px-3.5 sm:px-4 py-2 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 active:scale-[0.98] rounded-lg transition-all whitespace-nowrap shrink-0 touch-manipulation"
             >
               Open Workspace
             </button>
@@ -75,7 +77,10 @@ export function PublicLayout({
         </div>
 
         {/* Mobile Secondary Navigation */}
-        <div className="md:hidden border-t border-slate-100 px-4 py-2 flex items-center gap-4 overflow-x-auto">
+        <nav
+          aria-label="Mobile public navigation"
+          className="md:hidden border-t border-slate-100 px-3 flex items-center gap-1 overflow-x-auto"
+        >
           {PUBLIC_NAV.map((item) => {
             const isActive = activePage === item.id;
             return (
@@ -83,15 +88,17 @@ export function PublicLayout({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectPage(item.id)}
-                className={`text-xs font-medium whitespace-nowrap shrink-0 py-1 ${
-                  isActive ? 'text-emerald-700 underline underline-offset-4' : 'text-slate-600'
+                className={`min-h-[44px] px-3 inline-flex items-center text-xs font-medium whitespace-nowrap shrink-0 touch-manipulation border-b-2 ${
+                  isActive
+                    ? 'text-emerald-700 border-emerald-700'
+                    : 'text-slate-600 border-transparent active:text-slate-900'
                 }`}
               >
                 {item.label}
               </button>
             );
           })}
-        </div>
+        </nav>
       </header>
 
       <main className="flex-1">{children}</main>

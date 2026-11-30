@@ -13,7 +13,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={install}
-        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800 transition-colors whitespace-nowrap"
+        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-700 min-h-[44px] sm:min-h-[36px] px-3.5 py-2 sm:py-1.5 text-xs font-medium text-white hover:bg-emerald-800 active:scale-[0.98] transition-all whitespace-nowrap touch-manipulation"
       >
         <Download className="w-3.5 h-3.5" />
         Install App
@@ -27,7 +27,7 @@ export const PWAInstallButton: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white min-h-[44px] sm:min-h-[36px] px-3 py-2 sm:py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 active:scale-[0.98] whitespace-nowrap touch-manipulation"
         >
           <Smartphone className="w-3.5 h-3.5 text-emerald-700" />
           Install PWA
@@ -45,7 +45,7 @@ export const PWAInstallButton: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-4 w-full rounded-lg bg-slate-100 py-2 text-xs font-medium text-slate-800 hover:bg-slate-200"
+                className="mt-4 w-full min-h-[44px] rounded-lg bg-slate-100 py-2.5 text-xs font-medium text-slate-800 hover:bg-slate-200 touch-manipulation"
               >
                 Close
               </button>
