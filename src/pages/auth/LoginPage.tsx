@@ -2,19 +2,20 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { MessageSquare, ArrowRight, Loader2 } from 'lucide-react';
+import { AlertCircle, Loader2, MessageSquare } from 'lucide-react';
 import { toast } from 'sonner';
 import { LoginSchema, type LoginInput } from '../../../packages/validation/index';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { WhatsAppPhoneMockup } from '../../components/WhatsAppPhoneMockup';
 import { useAuth } from '../../contexts/AuthContext';
 
 export function LoginPage() {
   const navigate = useNavigate();
   const { login, loginWithGoogle } = useAuth();
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const {
     register,
@@ -25,56 +26,168 @@ export function LoginPage() {
   });
 
   async function onSubmit(values: LoginInput) {
+    setAuthError(null);
     try {
       await login(values);
       toast.success('Signed in to VSW Campaign AI');
       navigate('/app/overview');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to sign in');
+      const msg = err instanceof Error ? err.message : 'Unable to sign in';
+      setAuthError(msg);
+      toast.error(msg);
     }
   }
 
   async function handleGoogleLogin() {
     setGoogleLoading(true);
+    setAuthError(null);
     try {
       await loginWithGoogle();
       toast.success('Signed in with Google');
       navigate('/app/overview');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Google sign-in failed');
+      const message = err instanceof Error ? err.message : 'Google sign-in failed';
+      setAuthError(message);
+      toast.error(message);
     } finally {
       setGoogleLoading(false);
     }
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md mb-6 flex flex-col items-center">
-        <Link to="/" className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-emerald-700 flex items-center justify-center">
-            <MessageSquare className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <div className="font-display font-bold text-base text-slate-900">VSW Campaign AI</div>
-            <div className="text-[11px] text-slate-500">VSW Data Solutions</div>
-          </div>
-        </Link>
-      </div>
+    <div className="min-h-screen w-full grid grid-cols-1 lg:grid-cols-2 bg-white">
+      {/* Left Showcase Column */}
+      <section className="relative hidden lg:flex flex-col items-center justify-center px-10 py-12 overflow-hidden bg-[linear-gradient(to_right,rgba(15,23,42,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(15,23,42,0.03)_1px,transparent_1px)] [background-size:44px_44px] bg-slate-50/40">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_58%,rgba(22,163,74,0.14),transparent_60%)]" />
 
-      <Card className="sm:mx-auto sm:w-full sm:max-w-md border-slate-200 shadow-sm">
-        <CardHeader className="space-y-1">
-          <CardTitle className="text-xl font-semibold text-slate-900">Sign in to your workspace</CardTitle>
-          <CardDescription className="text-xs text-slate-500">
-            Access WhatsApp campaigns, contacts, and team automation
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+        <div className="relative z-10 max-w-lg text-center space-y-4 mb-10">
+          <h1 className="font-display text-4xl xl:text-[42px] font-bold tracking-tight text-slate-900 leading-[1.15] text-balance">
+            AI-Based <span className="text-emerald-600">WhatsApp</span>
+            <br />
+            Marketing Platform
+          </h1>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 text-sm font-medium text-slate-700">
+            <span>Personal</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="text-emerald-700 font-semibold">Virtual Button</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>Brand Name</span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span className="text-emerald-700 font-semibold">International</span>
+          </div>
+        </div>
+
+        <div className="relative z-10">
+          <WhatsAppPhoneMockup
+            tilted
+            businessName="VSW Style Hub"
+            subtitle="Business account"
+            promoBannerTitle="WEEKEND SALE"
+            promoBannerHighlight="20% OFF"
+            bodyText="New arrivals are in. Visit us this weekend."
+            ctaText="Call Now"
+            secondaryCtaText="Visit Us"
+            timestamp="10:30 AM"
+          />
+        </div>
+      </section>
+
+      {/* Right Sign-In Column with Crisp Emerald Vertical Divider */}
+      <section className="relative flex flex-col items-center justify-center px-5 py-10 sm:px-10 lg:border-l-2 lg:border-emerald-500 bg-[linear-gradient(to_right,rgba(15,23,42,0.025)_1px,transparent_1px),linear-gradient(to_bottom,rgba(15,23,42,0.025)_1px,transparent_1px)] [background-size:44px_44px] bg-white">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_75%_82%,rgba(22,163,74,0.10),transparent_55%)]" />
+
+        <div className="relative z-10 w-full max-w-[420px] rounded-2xl bg-white border border-slate-200/90 shadow-[0_18px_50px_-15px_rgba(15,23,42,0.14)] p-7 sm:p-9 space-y-6">
+          {/* Brand Lockup */}
+          <Link to="/" className="inline-flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-full border-2 border-slate-900 bg-white flex items-center justify-center">
+              <MessageSquare className="w-4 h-4 text-emerald-600" />
+            </div>
+            <span className="font-display text-lg font-bold tracking-tight text-slate-900">
+              VSW Campaign AI
+            </span>
+          </Link>
+
+          <div className="space-y-1">
+            <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+              Welcome back
+            </h2>
+            <p className="text-sm text-slate-500">Sign in to your account</p>
+          </div>
+
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="email" className="text-xs font-semibold text-slate-800">
+                Work Email
+              </Label>
+              <Input
+                id="email"
+                type="email"
+                autoComplete="email"
+                placeholder="you@company.com"
+                className="h-10 rounded-lg border-slate-200 focus-visible:border-emerald-600 focus-visible:ring-emerald-600/20"
+                {...register('email')}
+              />
+              {errors.email && <p className="text-xs text-red-600">{errors.email.message}</p>}
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="password" className="text-xs font-semibold text-slate-800">
+                  Password
+                </Label>
+                <Link
+                  to="/auth/forgot-password"
+                  className="text-xs font-medium text-emerald-700 hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
+              <Input
+                id="password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="••••••••"
+                className="h-10 rounded-lg border-slate-200 focus-visible:border-emerald-600 focus-visible:ring-emerald-600/20"
+                {...register('password')}
+              />
+              {errors.password && <p className="text-xs text-red-600">{errors.password.message}</p>}
+            </div>
+
+            {authError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-2.5 text-xs text-emerald-900 leading-relaxed"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              disabled={isSubmitting || googleLoading}
+              className="w-full h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg"
+            >
+              {isSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+              Sign in
+            </Button>
+          </form>
+
+          <div className="relative">
+            <div className="absolute inset-0 flex items-center">
+              <span className="w-full border-t border-slate-200" />
+            </div>
+            <div className="relative flex justify-center text-[11px]">
+              <span className="bg-white px-2.5 text-slate-400">Or continue with</span>
+            </div>
+          </div>
+
           <Button
             type="button"
             variant="outline"
             onClick={handleGoogleLogin}
             disabled={googleLoading || isSubmitting}
-            className="w-full h-10 border-slate-300 text-slate-800 hover:bg-slate-50"
+            className="w-full h-10 border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg"
           >
             {googleLoading ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />
@@ -101,67 +214,14 @@ export function LoginPage() {
             Continue with Google
           </Button>
 
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t border-slate-200" />
-            </div>
-            <div className="relative flex justify-center text-[11px] uppercase">
-              <span className="bg-white px-2 text-slate-400">Or sign in with work email</span>
-            </div>
-          </div>
-
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-3.5">
-            <div className="space-y-1.5">
-              <Label htmlFor="email">Work email</Label>
-              <Input
-                id="email"
-                type="email"
-                autoComplete="email"
-                placeholder="you@company.com"
-                {...register('email')}
-              />
-              {errors.email && <p className="text-xs text-red-600">{errors.email.message}</p>}
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="password">Password</Label>
-                <Link
-                  to="/auth/forgot-password"
-                  className="text-xs font-medium text-emerald-700 hover:underline"
-                >
-                  Forgot password?
-                </Link>
-              </div>
-              <Input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                placeholder="••••••••"
-                {...register('password')}
-              />
-              {errors.password && <p className="text-xs text-red-600">{errors.password.message}</p>}
-            </div>
-
-            <Button
-              type="submit"
-              disabled={isSubmitting || googleLoading}
-              className="w-full h-10 bg-emerald-700 hover:bg-emerald-800 text-white"
-            >
-              {isSubmitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
-              Sign in
-              <ArrowRight className="w-4 h-4 ml-2" />
-            </Button>
-          </form>
-
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
             <span>New to VSW Campaign AI?</span>
             <Link to="/auth/register" className="font-semibold text-emerald-700 hover:underline">
               Create organization
             </Link>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
     </div>
   );
 }

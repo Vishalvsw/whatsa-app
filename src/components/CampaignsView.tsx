@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, CheckCircle2, Play, XCircle, Plus } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ShieldCheck, CheckCircle2, Play, XCircle, Plus, Rocket } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import type { CampaignItem, WhatsAppTemplateItem } from '../types';
 
@@ -76,14 +77,23 @@ export function CampaignsView({ onNotify }: { onNotify: (m: string) => void }) {
             Validate verified consent, approve explicitly, and dispatch safely in Mock or Live mode.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCreate(!showCreate)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>New Campaign Draft</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <Link
+            to="/app/bulk-sender"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg whitespace-nowrap"
+          >
+            <Rocket className="w-3.5 h-3.5" />
+            <span>Open Bulk Sender</span>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setShowCreate(!showCreate)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New Campaign Draft</span>
+          </button>
+        </div>
       </div>
 
       {showCreate && (

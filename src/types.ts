@@ -6,6 +6,7 @@ export type NavSection =
   | 'consent'
   | 'templates'
   | 'campaigns'
+  | 'bulk-sender'
   | 'ai'
   | 'whatsapp';
 
@@ -37,6 +38,8 @@ export interface OverviewMetrics {
   whatsappStatus: 'CONNECTED' | 'MOCK_ACTIVE' | 'ERROR';
   campaignTotals: {
     total: number;
+    processing: number;
+    completed: number;
     pendingApproval: number;
     acceptedTotal: number;
     deliveredTotal: number;

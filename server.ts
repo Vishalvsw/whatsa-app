@@ -11,6 +11,8 @@ import {
 } from './apps/api/src/middleware/security';
 import { authRouter } from './apps/api/src/modules/auth/authRouter';
 import { createWorkspacesRouter } from './apps/api/src/modules/workspaces/workspacesRouter';
+import { bulkSenderRouter } from './apps/api/src/modules/campaigns/bulkSenderRouter';
+import { attachBulkSenderSocket } from './apps/worker/src/bulkCampaignQueue';
 import { webhookRouter } from './apps/webhook/src/webhookRouter';
 import { getWorkerQueueStats } from './apps/worker/src/workerService';
 import { envConfig } from './apps/api/src/config/env';
@@ -97,8 +99,11 @@ async function startServer() {
     });
   });
 
+  attachBulkSenderSocket(io);
+
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/workspaces', createWorkspacesRouter(io));
+  app.use('/api/v1/bulk-sender', bulkSenderRouter);
   app.use('/api/v1/webhooks', webhookRouter);
 
   // ── OVERVIEW ────────────────────────────────────────────────────────────────
@@ -157,7 +162,11 @@ async function startServer() {
       whatsappStatus: db.whatsappAccount.connectionStatus,
       campaignTotals: {
         total: db.campaigns.length,
-        pendingApproval: db.campaigns.filter((c) => c.status === 'READY_FOR_APPROVAL').length,
+        processing: db.campaigns.filter((c) => c.status === 'PROCESSING').length,
+        completed: db.campaigns.filter((c) => c.status === 'COMPLETED').length,
+        pendingApproval: db.campaigns.filter(
+          (c) => c.status === 'READY_FOR_APPROVAL' || c.status === 'DRAFT'
+        ).length,
         acceptedTotal,
         deliveredTotal,
         readTotal,
@@ -1054,7 +1063,7 @@ async function startServer() {
   // ── VITE / STATIC FRONTEND ──────────────────────────────────────────────────
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

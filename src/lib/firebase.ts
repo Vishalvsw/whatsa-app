@@ -102,7 +102,28 @@ export function testFirestoreConnection(): Promise<boolean> {
 }
 
 export async function signInWithGooglePopup() {
-  const result = await signInWithPopup(auth, googleAuthProvider);
+  let result;
+  try {
+    result = await signInWithPopup(auth, googleAuthProvider);
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      throw new Error(
+        `Domain "${host}" is not authorized for Google Sign-In. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains (Project: ${firebaseConfig.projectId}), or sign in with your work email and password.`
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Google Sign-In popup was blocked by your browser. Please allow popups and try again.');
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Google Sign-In was cancelled before completion.');
+    }
+    throw err;
+  }
   const fbUser = result.user;
   if (fbUser.emailVerified) {
     const publicPath = `users/${fbUser.uid}/public/profile`;

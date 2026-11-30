@@ -14,6 +14,7 @@ import { ContactsImportView } from './components/ContactsImportView';
 import { ConsentView } from './components/ConsentView';
 import { TemplatesView } from './components/TemplatesView';
 import { CampaignsView } from './components/CampaignsView';
+import { BulkCampaignSenderView } from './components/BulkCampaignSenderView';
 import { AiAssistantView } from './components/AiAssistantView';
 import { WhatsAppView } from './components/WhatsAppView';
 import { LoginPage } from './pages/auth/LoginPage';
@@ -137,6 +138,7 @@ export default function App() {
         <Route path="consent" element={<ConsentView onNotify={notify} />} />
         <Route path="templates" element={<TemplatesView onNotify={notify} />} />
         <Route path="campaigns" element={<CampaignsView onNotify={notify} />} />
+        <Route path="bulk-sender" element={<BulkCampaignSenderView onNotify={notify} />} />
         <Route path="ai" element={<AiAssistantView onNotify={notify} />} />
         <Route path="whatsapp" element={<WhatsAppView onNotify={notify} />} />
         <Route path="settings/workspace" element={<WorkspaceSettingsPage />} />

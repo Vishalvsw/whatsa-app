@@ -1,6 +1,18 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <script>
+      window.addEventListener(
+        'error',
+        function (e) {
+          if (e && e.filename && e.filename.indexOf('chrome-extension://') === 0) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+          }
+        },
+        true
+      );
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>VSW Campaign AI — VSW Data Solutions</title>

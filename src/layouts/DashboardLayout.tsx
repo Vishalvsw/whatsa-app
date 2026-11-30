@@ -11,14 +11,13 @@ import {
   CreditCard,
   FileText,
   Inbox,
-  LayoutDashboard,
+  LayoutGrid,
+  ListChecks,
   LogOut,
   Menu,
-  MessageSquare,
   Plug,
   Plus,
   Search,
-  Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -34,7 +33,6 @@ import { useWorkspaceSocket } from '../hooks/useSocket';
 import { apiFetch } from '../lib/api';
 import { PWAInstallButton } from '../components/pwa/PWAInstallButton';
 import { OfflineIndicator } from '../components/pwa/OfflineIndicator';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   DropdownMenu,
@@ -50,32 +48,40 @@ interface NavItem {
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  group: 'core' | 'roadmap';
+  section: 'top' | 'campaigns' | 'whatsapp' | 'account';
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/app/overview', label: 'Overview', icon: LayoutDashboard, group: 'core' },
-  { to: '/app/contacts', label: 'Contacts & Import', icon: Users, group: 'core' },
-  { to: '/app/consent', label: 'Consent & Opt-Outs', icon: ShieldCheck, group: 'core' },
-  { to: '/app/templates', label: 'Templates', icon: FileText, group: 'core' },
-  { to: '/app/campaigns', label: 'Campaigns', icon: Send, group: 'core' },
-  { to: '/app/ai', label: 'AI Assistant', icon: Sparkles, group: 'core' },
-  { to: '/app/whatsapp', label: 'WhatsApp Setup', icon: Plug, group: 'core' },
-  { to: '/app/settings/workspace', label: 'Workspace & Team', icon: Settings, group: 'core' },
-  { to: '/app/inbox', label: 'Team Inbox', icon: Inbox, group: 'roadmap' },
-  { to: '/app/automation', label: 'Automation Builder', icon: Workflow, group: 'roadmap' },
-  { to: '/app/analytics', label: 'Analytics', icon: BarChart3, group: 'roadmap' },
-  { to: '/app/billing', label: 'Billing & Plans', icon: CreditCard, group: 'roadmap' },
-  { to: '/app/admin', label: 'Super Admin', icon: ShieldAlert, group: 'roadmap' },
+  { to: '/app/overview', label: 'Dashboard', icon: LayoutGrid, section: 'top' },
+  { to: '/app/bulk-sender', label: 'New Campaign', icon: Plus, section: 'campaigns' },
+  { to: '/app/campaigns', label: 'Campaigns', icon: ListChecks, section: 'campaigns' },
+  { to: '/app/templates', label: 'Templates', icon: FileText, section: 'campaigns' },
+  { to: '/app/contacts', label: 'Contacts', icon: Users, section: 'campaigns' },
+  { to: '/app/consent', label: 'Consent & Opt-Outs', icon: ShieldCheck, section: 'whatsapp' },
+  { to: '/app/whatsapp', label: 'WhatsApp Setup', icon: Plug, section: 'whatsapp' },
+  { to: '/app/ai', label: 'AI Assistant', icon: Sparkles, section: 'whatsapp' },
+  { to: '/app/settings/workspace', label: 'Workspace & Team', icon: Settings, section: 'account' },
+  { to: '/app/analytics', label: 'Analytics', icon: BarChart3, section: 'account' },
+  { to: '/app/billing', label: 'Billing & Plans', icon: CreditCard, section: 'account' },
+  { to: '/app/inbox', label: 'Team Inbox', icon: Inbox, section: 'account' },
+  { to: '/app/automation', label: 'Automation', icon: Workflow, section: 'account' },
+  { to: '/app/admin', label: 'Super Admin', icon: ShieldAlert, section: 'account' },
 ];
 
 const MOBILE_TABS = [
-  { to: '/app/overview', label: 'Overview', icon: LayoutDashboard },
-  { to: '/app/contacts', label: 'Contacts', icon: Users },
-  { to: '/app/campaigns', label: 'Campaigns', icon: Send },
+  { to: '/app/overview', label: 'Dashboard', icon: LayoutGrid },
+  { to: '/app/bulk-sender', label: 'New', icon: Plus },
+  { to: '/app/campaigns', label: 'Campaigns', icon: ListChecks },
   { to: '/app/templates', label: 'Templates', icon: FileText },
-  { to: '/app/settings/workspace', label: 'Workspace', icon: Settings },
+  { to: '/app/contacts', label: 'Contacts', icon: Users },
 ];
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'VS';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0].charAt(0)}${parts[parts.length - 1].charAt(0)}`.toUpperCase();
+}
 
 export function DashboardLayout() {
   const { user, workspaces, activeWorkspace, switchWorkspace, logout } = useAuth();
@@ -114,91 +120,78 @@ export function DashboardLayout() {
     ? NAV_ITEMS.filter((i) => i.label.toLowerCase().includes(searchQuery.trim().toLowerCase()))
     : NAV_ITEMS;
 
-  const renderNavLinks = (isCollapsed = false, onNavigate?: () => void) => (
-    <div className="space-y-4">
-      <div className="space-y-1">
-        {!isCollapsed && (
-          <div className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Active Workspace
-          </div>
-        )}
-        {filteredNav
-          .filter((i) => i.group === 'core')
-          .map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                onClick={onNavigate}
-                title={isCollapsed ? item.label : undefined}
-                className={({ isActive }) =>
-                  `flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'bg-emerald-700 text-white'
-                      : 'text-slate-700 hover:bg-slate-200/70 hover:text-slate-900'
-                  }`
-                }
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                {!isCollapsed && <span className="truncate">{item.label}</span>}
-              </NavLink>
-            );
-          })}
-      </div>
+  const renderSection = (
+    sectionKey: NavItem['section'],
+    heading: string | null,
+    isCollapsed: boolean,
+    onNavigate?: () => void
+  ) => {
+    const items = filteredNav.filter((i) => i.section === sectionKey);
+    if (items.length === 0) return null;
 
-      <div className="space-y-1 pt-2 border-t border-slate-200">
-        {!isCollapsed && (
-          <div className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Upcoming Phases
+    return (
+      <div className="space-y-1">
+        {heading && !isCollapsed && (
+          <div className="px-3 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            {heading}
           </div>
         )}
-        {filteredNav
-          .filter((i) => i.group === 'roadmap')
-          .map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                onClick={onNavigate}
-                title={isCollapsed ? item.label : undefined}
-                className={({ isActive }) =>
-                  `flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-500 hover:bg-slate-200/60 hover:text-slate-900'
-                  }`
-                }
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                {!isCollapsed && <span className="truncate">{item.label}</span>}
-              </NavLink>
-            );
-          })}
+        {items.map((item) => {
+          const Icon = item.icon;
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              onClick={onNavigate}
+              title={isCollapsed ? item.label : undefined}
+              className={({ isActive }) =>
+                `flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  isActive
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-300 hover:bg-white/6 hover:text-white'
+                }`
+              }
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              {!isCollapsed && <span className="truncate">{item.label}</span>}
+            </NavLink>
+          );
+        })}
       </div>
+    );
+  };
+
+  const renderSidebarNav = (isCollapsed = false, onNavigate?: () => void) => (
+    <div className="space-y-4">
+      {renderSection('top', null, isCollapsed, onNavigate)}
+      {renderSection('campaigns', 'Campaigns', isCollapsed, onNavigate)}
+      {renderSection('whatsapp', 'WhatsApp', isCollapsed, onNavigate)}
+      {renderSection('account', 'Account', isCollapsed, onNavigate)}
     </div>
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
-      {/* Desktop Collapsible Sidebar */}
+    <div className="min-h-screen flex bg-[#f8fafc] text-slate-900">
+      {/* Desktop Deep Navy Sidebar */}
       <aside
-        className={`hidden md:flex flex-col shrink-0 bg-slate-50 border-r border-slate-200 transition-all duration-200 ${
-          collapsed ? 'w-16' : 'w-64'
+        className={`hidden md:flex flex-col shrink-0 bg-[#111526] text-slate-200 transition-all duration-200 ${
+          collapsed ? 'w-[72px]' : 'w-60'
         }`}
       >
-        <div className="h-14 px-3 border-b border-slate-200 flex items-center justify-between bg-white">
-          <Link to="/" className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-emerald-700 flex items-center justify-center shrink-0">
-              <MessageSquare className="w-4 h-4 text-white" />
-            </div>
-            {!collapsed && (
-              <div className="min-w-0">
-                <div className="font-display font-semibold text-sm text-slate-900 truncate">
+        <div className="px-4 pt-5 pb-4 border-b border-white/10 flex items-start justify-between gap-2">
+          <Link to="/" className="min-w-0">
+            {collapsed ? (
+              <div className="w-9 h-9 rounded-lg bg-emerald-600 flex items-center justify-center font-display font-bold text-white text-sm">
+                VS
+              </div>
+            ) : (
+              <div>
+                <div className="font-display font-bold text-lg tracking-tight text-white truncate">
                   VSW Campaign AI
                 </div>
-                <div className="text-[11px] text-slate-500 truncate">VSW Data Solutions</div>
+                <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                  Marketing Platform
+                </div>
               </div>
             )}
           </Link>
@@ -206,39 +199,34 @@ export function DashboardLayout() {
             type="button"
             onClick={() => setCollapsed((c) => !c)}
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+            className="p-1.5 rounded-md text-slate-400 hover:bg-white/10 hover:text-white shrink-0"
           >
             {collapsed ? <ChevronsRight className="w-4 h-4" /> : <ChevronsLeft className="w-4 h-4" />}
           </button>
         </div>
 
-        <nav className="flex-1 px-2.5 py-4 overflow-y-auto">{renderNavLinks(collapsed)}</nav>
+        <nav className="flex-1 px-3 py-4 overflow-y-auto">{renderSidebarNav(collapsed)}</nav>
 
         {!collapsed && (
-          <div className="px-4 py-3 border-t border-slate-200 bg-white space-y-2">
-            <div className="grid grid-cols-2 gap-1.5 text-[11px] font-medium text-slate-600">
-              <Link to="/" className="hover:text-slate-900">
-                Product
-              </Link>
-              <Link to="/pricing" className="hover:text-slate-900">
-                Pricing
-              </Link>
-              <Link to="/about" className="hover:text-slate-900">
-                About
-              </Link>
-              <Link to="/policies" className="hover:text-slate-900">
-                Policies
-              </Link>
-            </div>
+          <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-400 flex items-center justify-between">
+            <Link to="/" className="hover:text-white transition-colors">
+              Product
+            </Link>
+            <Link to="/pricing" className="hover:text-white transition-colors">
+              Pricing
+            </Link>
+            <Link to="/policies" className="hover:text-white transition-colors">
+              Policies
+            </Link>
           </div>
         )}
       </aside>
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 pb-16 md:pb-0">
-        {/* Top Navigation Bar */}
-        <header className="h-14 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Clean White Top Header */}
+        <header className="h-16 bg-white border-b border-slate-200/80 px-4 sm:px-6 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
             {/* Mobile Drawer Trigger */}
             <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
               <SheetTrigger
@@ -247,18 +235,13 @@ export function DashboardLayout() {
               >
                 <Menu className="w-5 h-5" />
               </SheetTrigger>
-              <SheetContent side="left" className="w-68 p-0 bg-slate-50">
-                <div className="h-14 px-4 border-b border-slate-200 flex items-center gap-2.5 bg-white">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-700 flex items-center justify-center">
-                    <MessageSquare className="w-4 h-4 text-white" />
-                  </div>
-                  <div>
-                    <div className="font-semibold text-sm text-slate-900">VSW Campaign AI</div>
-                    <div className="text-[11px] text-slate-500">VSW Data Solutions</div>
-                  </div>
+              <SheetContent side="left" className="w-64 p-0 bg-[#111526] text-slate-200 border-r-0">
+                <div className="px-4 pt-5 pb-4 border-b border-white/10">
+                  <div className="font-display font-bold text-lg text-white">VSW Campaign AI</div>
+                  <div className="text-[11px] text-slate-400">Marketing Platform</div>
                 </div>
-                <div className="p-3 overflow-y-auto h-[calc(100vh-3.5rem)]">
-                  {renderNavLinks(false, () => setMobileMenuOpen(false))}
+                <div className="p-3 overflow-y-auto h-[calc(100vh-4.5rem)]">
+                  {renderSidebarNav(false, () => setMobileMenuOpen(false))}
                 </div>
               </SheetContent>
             </Sheet>
@@ -266,8 +249,8 @@ export function DashboardLayout() {
             {/* Workspace Switcher */}
             {user && activeWorkspace ? (
               <DropdownMenu>
-                <DropdownMenuTrigger className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-900 max-w-[200px] sm:max-w-[260px]">
-                  <Building2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <DropdownMenuTrigger className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-xs font-medium text-slate-900 max-w-[190px] sm:max-w-[240px]">
+                  <Building2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span className="truncate">{activeWorkspace.name}</span>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-64">
@@ -288,7 +271,7 @@ export function DashboardLayout() {
                         </div>
                       </div>
                       {ws.id === activeWorkspace.id && (
-                        <Check className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                       )}
                     </DropdownMenuItem>
                   ))}
@@ -302,11 +285,7 @@ export function DashboardLayout() {
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-            ) : (
-              <div className="text-xs font-medium text-slate-700 truncate">
-                VSW Retail Hub <span className="text-slate-400">· Demo Workspace</span>
-              </div>
-            )}
+            ) : null}
 
             {/* Breadcrumbs */}
             <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-400 pl-2 border-l border-slate-200">
@@ -314,19 +293,27 @@ export function DashboardLayout() {
               <span>/</span>
               <span className="font-medium text-slate-800">{currentNav?.label || 'Dashboard'}</span>
             </div>
-          </div>
 
-          {/* Right Controls: Search + PWA + Notifications + Profile */}
-          <div className="flex items-center gap-2 sm:gap-3">
-            <div className="relative hidden md:block w-48 lg:w-56">
+            <div className="relative hidden xl:block w-52 ml-2">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <Input
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter navigation..."
+                placeholder="Search navigation..."
                 className="h-8 pl-8 text-xs bg-slate-50 border-slate-200"
               />
             </div>
+          </div>
+
+          {/* Right Header Controls */}
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <Link
+              to="/app/bulk-sender"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Campaign</span>
+            </Link>
 
             <PWAInstallButton />
 
@@ -374,12 +361,17 @@ export function DashboardLayout() {
                 </DropdownMenu>
 
                 <DropdownMenu>
-                  <DropdownMenuTrigger className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs">
-                    <span className="w-6 h-6 rounded-md bg-slate-900 text-white font-semibold flex items-center justify-center text-[11px]">
-                      {user.fullName.charAt(0).toUpperCase()}
-                    </span>
-                    <span className="hidden sm:inline font-medium text-slate-800 max-w-[110px] truncate">
-                      {user.fullName}
+                  <DropdownMenuTrigger className="flex items-center gap-2.5 pl-1 py-1 rounded-lg hover:bg-slate-50 text-left">
+                    <div className="hidden sm:block text-right leading-tight">
+                      <div className="text-xs font-semibold text-slate-900 max-w-[120px] truncate">
+                        {user.fullName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 max-w-[120px] truncate">
+                        {activeWorkspace ? ROLE_LABELS[activeWorkspace.role] : user.email}
+                      </div>
+                    </div>
+                    <span className="w-9 h-9 rounded-full bg-[#111526] text-white font-bold flex items-center justify-center text-xs shrink-0">
+                      {getInitials(user.fullName)}
                     </span>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-56">
@@ -429,19 +421,13 @@ export function DashboardLayout() {
                 >
                   Sign in
                 </Link>
-                <Link
-                  to="/auth/register"
-                  className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
-                >
-                  Get Started
-                </Link>
               </div>
             )}
           </div>
         </header>
 
         {/* Main Workspace Canvas */}
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:px-8 max-w-7xl w-full mx-auto">
           <Outlet />
         </main>
       </div>
@@ -456,7 +442,7 @@ export function DashboardLayout() {
               to={tab.to}
               className={({ isActive }) =>
                 `flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                  isActive ? 'text-emerald-700' : 'text-slate-500'
+                  isActive ? 'text-emerald-600' : 'text-slate-500'
                 }`
               }
             >
