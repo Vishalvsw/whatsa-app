@@ -1,13 +1,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { AuthUser, WorkspaceWithRole } from '../../packages/types/index';
 import type {
-  BootstrapDemoInput,
   CreateWorkspaceInput,
   LoginInput,
   RegisterInput,
 } from '../../packages/validation/index';
 import { apiFetch, setAuthRequestContext } from '../lib/api';
-import { signInWithGooglePopup, signOutFirebase, testFirestoreConnection } from '../lib/firebase';
+import { signOutFirebase, testFirestoreConnection } from '../lib/firebase';
+
+export type DummyPersona = 'owner' | 'manager' | 'agent';
 
 interface AuthSessionResponse {
   user: AuthUser;
@@ -30,9 +31,8 @@ interface AuthContextValue {
   loading: boolean;
   firestoreConnected: boolean;
   login: (input: LoginInput) => Promise<void>;
-  bootstrapDemo: (input: BootstrapDemoInput) => Promise<void>;
+  loginDummy: (persona?: DummyPersona) => Promise<void>;
   register: (input: RegisterInput) => Promise<AuthSessionResponse['emailVerification']>;
-  loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   switchWorkspace: (workspaceId: string) => Promise<void>;
   createWorkspace: (input: CreateWorkspaceInput) => Promise<WorkspaceWithRole>;
@@ -87,10 +87,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyAuthResponse(data);
   };
 
-  const bootstrapDemo = async (input: BootstrapDemoInput) => {
-    const data = await apiFetch<AuthSessionResponse>('/api/v1/auth/bootstrap-demo', {
+  const loginDummy = async (persona: DummyPersona = 'owner') => {
+    const data = await apiFetch<AuthSessionResponse>('/api/v1/auth/dummy-login', {
       method: 'POST',
-      body: JSON.stringify(input),
+      body: JSON.stringify({ persona }),
     });
     applyAuthResponse(data);
   };
@@ -102,16 +102,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
     applyAuthResponse(data);
     return data.emailVerification;
-  };
-
-  const loginWithGoogle = async () => {
-    const fbUser = await signInWithGooglePopup();
-    const idToken = await fbUser.getIdToken();
-    const data = await apiFetch<AuthSessionResponse>('/api/v1/auth/google', {
-      method: 'POST',
-      body: JSON.stringify({ idToken }),
-    });
-    applyAuthResponse(data);
   };
 
   const logout = async () => {
@@ -155,9 +145,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         firestoreConnected,
         login,
-        bootstrapDemo,
+        loginDummy,
         register,
-        loginWithGoogle,
         logout,
         switchWorkspace,
         createWorkspace,

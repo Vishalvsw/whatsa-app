@@ -18,6 +18,7 @@ import { BulkCampaignSenderView } from './components/BulkCampaignSenderView';
 import { AiAssistantView } from './components/AiAssistantView';
 import { WhatsAppView } from './components/WhatsAppView';
 import { LoginPage } from './pages/auth/LoginPage';
+import { DummyLoginPage } from './pages/auth/DummyLoginPage';
 import { RegisterPage } from './pages/auth/RegisterPage';
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
@@ -109,6 +110,7 @@ export default function App() {
 
       {/* Auth Routes */}
       <Route path="/auth/login" element={<LoginPage />} />
+      <Route path="/auth/dummy-login" element={<DummyLoginPage />} />
       <Route path="/auth/register" element={<RegisterPage />} />
       <Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/auth/reset-password" element={<ResetPasswordPage />} />

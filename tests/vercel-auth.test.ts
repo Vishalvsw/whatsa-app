@@ -325,3 +325,35 @@ test('Unknown API routes return JSON 404 and CORS + HTTP methods work cleanly', 
   assert.ok((preflight.headers.get('access-control-allow-methods') || '').includes('DELETE'));
   assert.ok((preflight.headers.get('access-control-allow-methods') || '').includes('PUT'));
 });
+
+test('POST /api/v1/auth/dummy-login and dummy credentials sign in cleanly', async () => {
+  const dummyOwner = await requestJson('/api/v1/auth/dummy-login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ persona: 'owner' }),
+  });
+  assert.equal(dummyOwner.status, 200);
+  assert.equal(dummyOwner.body.user.email, 'owner.demo@vswcampaign.ai');
+  assert.ok(dummyOwner.body.token);
+  assert.ok(dummyOwner.body.activeWorkspaceId);
+  assert.equal(dummyOwner.body.workspaces[0].role, 'BUSINESS_OWNER');
+
+  const me = await requestJson('/api/v1/auth/me', {
+    headers: { Authorization: `Bearer ${dummyOwner.body.token}` },
+  });
+  assert.equal(me.status, 200);
+  assert.equal(me.body.user.email, 'owner.demo@vswcampaign.ai');
+
+  const dummyManagerViaLogin = await requestJson('/api/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'manager.demo@vswcampaign.ai',
+      password: 'DemoPass123',
+    }),
+  });
+  assert.equal(dummyManagerViaLogin.status, 200);
+  assert.equal(dummyManagerViaLogin.body.user.email, 'manager.demo@vswcampaign.ai');
+  assert.equal(dummyManagerViaLogin.body.workspaces[0].role, 'CAMPAIGN_MANAGER');
+});
+

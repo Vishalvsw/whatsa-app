@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { Router } from 'express';
+import type { UserRole } from '../../../../../packages/types/index.ts';
 import {
   BootstrapDemoSchema,
   ForgotPasswordSchema,
@@ -312,6 +313,137 @@ authRouter.post('/register', authRateLimiter, (req: AuthenticatedRequest, res) =
   });
 });
 
+const DUMMY_PERSONAS: Record<
+  'owner' | 'manager' | 'agent',
+  { id: string; email: string; fullName: string; role: UserRole; password: string }
+> = {
+  owner: {
+    id: 'usr_dummy_owner',
+    email: 'owner.demo@vswcampaign.ai',
+    fullName: 'Rahul Sharma',
+    role: 'BUSINESS_OWNER',
+    password: 'DemoPass123',
+  },
+  manager: {
+    id: 'usr_dummy_manager',
+    email: 'manager.demo@vswcampaign.ai',
+    fullName: 'Priya Nair',
+    role: 'CAMPAIGN_MANAGER',
+    password: 'DemoPass123',
+  },
+  agent: {
+    id: 'usr_dummy_agent',
+    email: 'agent.demo@vswcampaign.ai',
+    fullName: 'Kiran Patel',
+    role: 'AGENT',
+    password: 'DemoPass123',
+  },
+};
+
+function ensureDummyUser(personaKey: 'owner' | 'manager' | 'agent') {
+  const persona = DUMMY_PERSONAS[personaKey];
+  const db = getTenantDb();
+  const now = new Date().toISOString();
+
+  let org = db.organizations.find((o) => o.id === 'org_vsw_default') || db.organizations[0];
+  if (!org) {
+    org = {
+      id: 'org_vsw_default',
+      name: 'VSW Data Solutions Demo Org',
+      slug: 'vsw-data-solutions',
+      ownerUserId: persona.id,
+      planTier: 'GROWTH',
+      status: 'ACTIVE',
+      createdAt: now,
+    };
+    db.organizations.unshift(org);
+  }
+
+  let ws = db.workspaces.find((w) => w.id === 'ws_vsw_retail_hub') || db.workspaces[0];
+  if (!ws) {
+    ws = {
+      id: 'ws_vsw_retail_hub',
+      organizationId: org.id,
+      name: 'VSW Retail Hub',
+      businessType: 'RETAIL',
+      timezone: 'Asia/Kolkata',
+      countryCode: 'IN',
+      website: 'https://vswdatasolutions.example.com',
+      supportPhone: '+91 80 4123 9000',
+      isDemo: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.workspaces.unshift(ws);
+  }
+
+  let user = db.users.find((u) => u.email.toLowerCase() === persona.email);
+  if (!user) {
+    user = {
+      id: persona.id,
+      email: persona.email,
+      fullName: persona.fullName,
+      passwordHash: hashPassword(persona.password),
+      emailVerified: true,
+      authProvider: 'PASSWORD',
+      firebaseUid: null,
+      timezone: ws.timezone || 'Asia/Kolkata',
+      platformRole: 'USER',
+      createdAt: now,
+    };
+    db.users.unshift(user);
+  }
+
+  const hasMembership = db.memberships.some(
+    (m) => m.userId === user!.id && m.workspaceId === ws!.id && m.status === 'ACTIVE'
+  );
+  if (!hasMembership) {
+    db.memberships.unshift({
+      id: makeId('mem'),
+      workspaceId: ws.id,
+      organizationId: org.id,
+      userId: user.id,
+      role: persona.role,
+      status: 'ACTIVE',
+      createdAt: now,
+    });
+  }
+
+  return { user, ws };
+}
+
+authRouter.post('/dummy-login', authRateLimiter, (req: AuthenticatedRequest, res) => {
+  const rawPersona = (req.body as { persona?: unknown })?.persona;
+  const personaKey: 'owner' | 'manager' | 'agent' =
+    rawPersona === 'manager' || rawPersona === 'agent' ? rawPersona : 'owner';
+
+  const { user, ws } = ensureDummyUser(personaKey);
+  const workspaces = listUserWorkspaces(user.id);
+  const activeWorkspaceId = workspaces[0]?.id ?? ws.id;
+  const { session, rawToken, csrfToken } = issueSessionForUser(req, res, user.id, activeWorkspaceId);
+
+  recordAuditLog({
+    workspaceId: activeWorkspaceId,
+    actorUserId: user.id,
+    actorEmail: user.email,
+    action: 'AUTH_DUMMY_LOGIN',
+    resourceType: 'SESSION',
+    resourceId: session.id,
+    metadata: { persona: personaKey, device: session.deviceLabel },
+    ipAddress: getClientIp(req),
+  });
+  saveTenantDb();
+
+  res.json({
+    user: sanitizePublicUser(user),
+    token: rawToken,
+    csrfToken,
+    sessionId: session.id,
+    activeWorkspaceId,
+    workspaces,
+  });
+});
+
 authRouter.post('/login', authRateLimiter, (req: AuthenticatedRequest, res) => {
   const parsed = LoginSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -321,6 +453,16 @@ authRouter.post('/login', authRateLimiter, (req: AuthenticatedRequest, res) => {
 
   const db = getTenantDb();
   const normalizedEmail = parsed.data.email.toLowerCase();
+  const matchedPersonaEntry = (
+    Object.entries(DUMMY_PERSONAS) as Array<
+      ['owner' | 'manager' | 'agent', (typeof DUMMY_PERSONAS)['owner']]
+    >
+  ).find(([, p]) => p.email === normalizedEmail && p.password === parsed.data.password);
+
+  if (matchedPersonaEntry) {
+    ensureDummyUser(matchedPersonaEntry[0]);
+  }
+
   const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
   if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
     res.status(401).json({ error: 'Invalid email or password.' });
