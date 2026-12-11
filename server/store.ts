@@ -1,6 +1,10 @@
-import fs from 'fs';
-import path from 'path';
 import { encryptCredential } from './crypto';
+import {
+  markStoreDirty,
+  readProjectOrTmpFile,
+  registerPersistentStore,
+  writeLocalJsonSafe,
+} from './persistence';
 import type {
   Campaign,
   Contact,
@@ -13,8 +17,20 @@ import type {
   WhatsAppTemplate,
 } from './types';
 
+export interface CreditTransaction {
+  id: string;
+  type: 'TOP_UP' | 'CAMPAIGN_DEBIT' | 'REFUND';
+  amount: number;
+  balanceAfter: number;
+  description: string;
+  actorEmail?: string | null;
+  createdAt: string;
+}
+
 export interface VswMvpDatabase {
   businessName: string;
+  creditBalance?: number;
+  creditTransactions?: CreditTransaction[];
   contacts: Contact[];
   contactImports: ContactImport[];
   consentRecords: ContactConsentRecord[];
@@ -26,7 +42,8 @@ export interface VswMvpDatabase {
   knowledgeDocuments: KnowledgeDocument[];
 }
 
-const DB_FILE = path.resolve(process.cwd(), '.data', 'vsw-mvp.json');
+const MVP_STORE_KEY = 'vsw:mvp:db:v1';
+const MVP_FILE_NAME = 'vsw-mvp.json';
 
 function isoDaysAgo(days: number): string {
   return new Date(Date.now() - days * 86400 * 1000).toISOString();
@@ -456,6 +473,8 @@ function buildInitialSeed(): VswMvpDatabase {
 
   return {
     businessName: 'VSW Retail Hub',
+    creditBalance: 1065,
+    creditTransactions: [],
     contacts,
     contactImports,
     consentRecords,
@@ -470,15 +489,34 @@ function buildInitialSeed(): VswMvpDatabase {
 
 let dbInstance: VswMvpDatabase | null = null;
 
+registerPersistentStore({
+  key: MVP_STORE_KEY,
+  localFileName: MVP_FILE_NAME,
+  readSeedOrLocal: () => {
+    const raw = readProjectOrTmpFile(MVP_FILE_NAME);
+    if (raw) return raw;
+    return JSON.stringify(buildInitialSeed(), null, 2);
+  },
+  applyRawJson: (raw: string) => {
+    try {
+      dbInstance = JSON.parse(raw) as VswMvpDatabase;
+    } catch {
+      dbInstance = buildInitialSeed();
+    }
+  },
+  getRawJson: () => JSON.stringify(dbInstance ?? buildInitialSeed(), null, 2),
+});
+
 export function getDb(): VswMvpDatabase {
   if (dbInstance) return dbInstance;
-  try {
-    if (fs.existsSync(DB_FILE)) {
-      dbInstance = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')) as VswMvpDatabase;
+  const existing = readProjectOrTmpFile(MVP_FILE_NAME);
+  if (existing) {
+    try {
+      dbInstance = JSON.parse(existing) as VswMvpDatabase;
       return dbInstance;
+    } catch {
+      // Fallback to seed
     }
-  } catch {
-    // Fallback to seed
   }
   dbInstance = buildInitialSeed();
   saveDb();
@@ -487,13 +525,8 @@ export function getDb(): VswMvpDatabase {
 
 export function saveDb(): void {
   if (!dbInstance) return;
-  try {
-    const dir = path.dirname(DB_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(DB_FILE, JSON.stringify(dbInstance, null, 2), 'utf8');
-  } catch {
-    // Ephemeral container fallback
-  }
+  markStoreDirty(MVP_STORE_KEY);
+  writeLocalJsonSafe(MVP_FILE_NAME, JSON.stringify(dbInstance, null, 2));
 }
 
 export function uid(prefix: string): string {

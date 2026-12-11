@@ -170,8 +170,11 @@ export function resolveOptionalSession(req: AuthenticatedRequest): {
   const user = db.users.find((u) => u.id === session.userId);
   if (!user) return null;
 
-  session.lastSeenAt = new Date().toISOString();
-  saveTenantDb();
+  const lastSeenMs = new Date(session.lastSeenAt).getTime();
+  if (!Number.isFinite(lastSeenMs) || now - lastSeenMs > 60_000) {
+    session.lastSeenAt = new Date(now).toISOString();
+    saveTenantDb();
+  }
   return { user, session, usedCookie };
 }
 

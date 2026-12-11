@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   AlertTriangle,
@@ -9,7 +10,7 @@ import {
   Radio,
   Send,
   ShieldCheck,
-  TrendingUp,
+  Wallet,
   XCircle,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
@@ -17,31 +18,29 @@ import { CampaignPerformanceChart } from './CampaignPerformanceChart';
 import type { NavSection, OverviewMetrics } from '../types';
 
 export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection) => void }) {
-  const [data, setData] = useState<OverviewMetrics | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['overview-metrics'],
+    queryFn: () => apiFetch<OverviewMetrics>('/api/v1/overview'),
+  });
 
-  useEffect(() => {
-    setLoading(true);
-    apiFetch<OverviewMetrics>('/api/v1/overview')
-      .then((res) => {
-        setData(res);
-        setError(null);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load overview'))
-      .finally(() => setLoading(false));
-  }, []);
-
-  if (loading) {
+  if (isLoading) {
     return (
-      <div className="space-y-6">
-        <div className="h-28 max-w-sm bg-slate-100 rounded-xl animate-pulse" />
+      <div className="space-y-8">
+        <div className="space-y-2">
+          <div className="h-8 w-44 bg-slate-100 rounded-lg animate-pulse" />
+          <div className="h-4 w-72 bg-slate-100 rounded animate-pulse" />
+        </div>
+        <div className="h-28 w-full sm:w-80 bg-slate-100 rounded-xl animate-pulse" />
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((i) => (
             <div key={i} className="h-28 bg-slate-100 rounded-xl animate-pulse" />
           ))}
         </div>
-        <div className="h-64 bg-slate-100 rounded-xl animate-pulse" />
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-28 bg-slate-100 rounded-xl animate-pulse" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -49,123 +48,63 @@ export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection)
   if (error || !data) {
     return (
       <div className="p-6 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
-        {error || 'Unable to load workspace metrics.'}
+        {error instanceof Error ? error.message : 'Unable to load workspace metrics.'}
       </div>
     );
   }
 
-  const deliveryLabel =
-    data.campaignTotals.deliveryRatePct !== null ? `${data.campaignTotals.deliveryRatePct}%` : '0%';
-  const conversionLabel =
-    data.campaignTotals.conversionRatePct !== null ? `${data.campaignTotals.conversionRatePct}%` : '0%';
-  const currentMonthLabel = new Date().toLocaleDateString('en-US', {
+  const fallbackMonth = new Date().toLocaleDateString('en-US', {
     month: 'long',
     year: 'numeric',
   });
+  const monthLabel = data.thisMonth?.label || fallbackMonth;
+  const creditBalance = data.credits?.balance ?? 1065;
+  const messagesSentThisMonth = data.thisMonth?.messagesSent ?? data.campaignTotals.acceptedTotal;
+  const creditsUsedThisMonth = data.thisMonth?.creditsUsed ?? data.campaignTotals.acceptedTotal;
+  const campaignsThisMonth = data.thisMonth?.campaignsCount ?? data.campaignTotals.total;
 
   return (
     <div className="space-y-8">
       {/* Page Heading */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-            My Dashboard
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            {data.businessName} · Your campaigns, verified contacts, and WhatsApp status
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('contacts')}
-            className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
-          >
-            Import Contacts
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('bulk-sender')}
-            className="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors whitespace-nowrap"
-          >
-            Launch Bulk Sender
-          </button>
-        </div>
+      <div>
+        <h1 className="font-display text-[26px] font-bold tracking-tight text-slate-900 leading-tight">
+          My Dashboard
+        </h1>
+        <p className="text-sm text-slate-500 mt-1">
+          Your campaigns, credits, and WhatsApp status
+        </p>
       </div>
 
-      {/* Section 1: Audience & Messaging Readiness (Highlight Cards) */}
+      {/* Section 1: My Credit Balance */}
       <section className="space-y-3">
-        <h2 className="font-display text-base font-semibold text-slate-900">
-          Audience &amp; Messaging Readiness
+        <h2 className="font-display text-[15px] font-semibold text-slate-900">
+          My Credit Balance
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <button
-            type="button"
-            onClick={() => onNavigate('consent')}
-            className="text-left p-5 bg-white border border-violet-200 rounded-xl hover:border-violet-300 transition-colors"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Verified Opt-In Contacts
-              </span>
-              <MousePointerClick className="w-4 h-4 text-violet-600 shrink-0" />
-            </div>
-            <div className="mt-3 font-display text-3xl font-bold text-violet-600 tabular-nums">
-              {data.contacts.verifiedConsentEligible.toLocaleString()}
-            </div>
-            <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-              of {data.contacts.total.toLocaleString()} active · {data.contacts.suppressed} suppressed
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('contacts')}
-            className="text-left p-5 bg-white border border-slate-200/90 rounded-xl hover:border-slate-300 transition-colors"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Valid E.164 Contacts
-              </span>
-              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-            </div>
-            <div className="mt-3 font-display text-3xl font-bold text-slate-900 tabular-nums">
-              {data.contacts.validFormat.toLocaleString()}
-            </div>
-            <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-              {data.contacts.invalidFormat} invalid format flagged
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('whatsapp')}
-            className="text-left p-5 bg-white border border-slate-200/90 rounded-xl hover:border-slate-300 transition-colors"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                WhatsApp Adapter Mode
-              </span>
-              <Radio className="w-4 h-4 text-sky-600 shrink-0" />
-            </div>
-            <div className="mt-3 font-display text-3xl font-bold text-slate-900">
-              {data.whatsappMode}
-            </div>
-            <div className="mt-1.5 text-xs text-slate-500">
-              {data.whatsappStatus === 'CONNECTED' ? 'Meta Cloud API connected' : 'Safe simulated sandbox'}
-            </div>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('billing')}
+          className="w-full sm:w-[320px] text-left p-5 bg-white border border-violet-200 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-violet-300 hover:shadow-sm transition-all touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              VIRTUAL BUTTON CREDITS
+            </span>
+            <MousePointerClick className="w-4 h-4 text-violet-600 shrink-0" />
+          </div>
+          <div className="mt-3 font-display text-[28px] font-bold text-violet-600 tabular-nums leading-none">
+            {creditBalance.toLocaleString()}
+          </div>
+        </button>
       </section>
 
       {/* Section 2: My Campaigns */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-base font-semibold text-slate-900">My Campaigns</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-[15px] font-semibold text-slate-900">My Campaigns</h2>
           <button
             type="button"
             onClick={() => onNavigate('campaigns')}
-            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 whitespace-nowrap"
+            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 whitespace-nowrap min-h-[36px] touch-manipulation"
           >
             <span>View All</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -176,13 +115,13 @@ export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection)
           <button
             type="button"
             onClick={() => onNavigate('campaigns')}
-            className="text-left p-5 bg-white border border-slate-200/90 rounded-xl hover:border-slate-300 transition-colors"
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-500">Total</span>
-              <Radio className="w-4 h-4 text-slate-500" />
+              <Radio className="w-4 h-4 text-slate-500 shrink-0" />
             </div>
-            <div className="mt-3 font-display text-2xl font-bold text-slate-900 tabular-nums">
+            <div className="mt-4 font-display text-[26px] font-bold text-slate-900 tabular-nums leading-none">
               {data.campaignTotals.total}
             </div>
           </button>
@@ -190,13 +129,13 @@ export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection)
           <button
             type="button"
             onClick={() => onNavigate('bulk-sender')}
-            className="text-left p-5 bg-white border border-slate-200/90 rounded-xl hover:border-slate-300 transition-colors"
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-500">Sending Now</span>
-              <Activity className="w-4 h-4 text-indigo-600" />
+              <Activity className="w-4 h-4 text-blue-600 shrink-0" />
             </div>
-            <div className="mt-3 font-display text-2xl font-bold text-slate-900 tabular-nums">
+            <div className="mt-4 font-display text-[26px] font-bold text-slate-900 tabular-nums leading-none">
               {data.campaignTotals.processing}
             </div>
           </button>
@@ -204,13 +143,13 @@ export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection)
           <button
             type="button"
             onClick={() => onNavigate('campaigns')}
-            className="text-left p-5 bg-white border border-slate-200/90 rounded-xl hover:border-slate-300 transition-colors"
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-500">Completed</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             </div>
-            <div className="mt-3 font-display text-2xl font-bold text-emerald-600 tabular-nums">
+            <div className="mt-4 font-display text-[26px] font-bold text-emerald-600 tabular-nums leading-none">
               {data.campaignTotals.completed}
             </div>
           </button>
@@ -218,13 +157,13 @@ export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection)
           <button
             type="button"
             onClick={() => onNavigate('campaigns')}
-            className="text-left p-5 bg-white border border-slate-200/90 rounded-xl hover:border-slate-300 transition-colors"
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Awaiting Approval</span>
-              <XCircle className="w-4 h-4 text-red-600" />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">Not approved</span>
+              <XCircle className="w-4 h-4 text-red-500 shrink-0" />
             </div>
-            <div className="mt-3 font-display text-2xl font-bold text-red-600 tabular-nums">
+            <div className="mt-4 font-display text-[26px] font-bold text-red-600 tabular-nums leading-none">
               {data.campaignTotals.pendingApproval}
             </div>
           </button>
@@ -233,53 +172,67 @@ export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection)
 
       {/* Section 3: This Month */}
       <section className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="font-display text-base font-semibold text-slate-900">This Month</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {currentMonthLabel} · Verified campaign sends, delivery health, and customer read engagement.
-            </p>
+        <div className="space-y-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <h2 className="font-display text-[15px] font-semibold text-slate-900">This Month</h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('billing')}
+              className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0 min-h-[36px] self-start sm:self-auto touch-manipulation"
+            >
+              <span>See your full credit position</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('bulk-sender')}
-            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-          >
-            <span>Open Bulk Sender</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <p className="text-xs text-slate-500">
+            {monthLabel} only. Credits used is{' '}
+            <span className="font-semibold text-slate-700">before refunds</span> — for what you have
+            actually spent after refunds, see your credit position.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="p-5 bg-white border border-slate-200/90 rounded-xl">
-            <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => onNavigate('campaigns')}
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
+          >
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-slate-500">Messages Sent</span>
-              <Send className="w-4 h-4 text-emerald-600" />
+              <Send className="w-4 h-4 text-emerald-600 shrink-0" />
             </div>
-            <div className="mt-3 font-display text-2xl font-bold text-slate-900 tabular-nums">
-              {data.campaignTotals.acceptedTotal.toLocaleString()}
+            <div className="mt-4 font-display text-[26px] font-bold text-slate-900 tabular-nums leading-none">
+              {messagesSentThisMonth.toLocaleString()}
             </div>
-          </div>
+          </button>
 
-          <div className="p-5 bg-white border border-slate-200/90 rounded-xl">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Delivery Rate</span>
-              <TrendingUp className="w-4 h-4 text-amber-600" />
+          <button
+            type="button"
+            onClick={() => onNavigate('billing')}
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">Credits Used</span>
+              <Wallet className="w-4 h-4 text-amber-500 shrink-0" />
             </div>
-            <div className="mt-3 font-display text-2xl font-bold text-slate-900 tabular-nums">
-              {deliveryLabel}
+            <div className="mt-4 font-display text-[26px] font-bold text-slate-900 tabular-nums leading-none">
+              {creditsUsedThisMonth.toLocaleString()}
             </div>
-          </div>
+          </button>
 
-          <div className="p-5 bg-white border border-slate-200/90 rounded-xl">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Conversion Rate</span>
-              <Calendar className="w-4 h-4 text-blue-600" />
+          <button
+            type="button"
+            onClick={() => onNavigate('campaigns')}
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">Campaigns</span>
+              <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
             </div>
-            <div className="mt-3 font-display text-2xl font-bold text-slate-900 tabular-nums">
-              {conversionLabel}
+            <div className="mt-4 font-display text-[26px] font-bold text-slate-900 tabular-nums leading-none">
+              {campaignsThisMonth.toLocaleString()}
             </div>
-          </div>
+          </button>
         </div>
       </section>
 
@@ -304,7 +257,7 @@ export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection)
             <button
               type="button"
               onClick={() => onNavigate('campaigns')}
-              className="text-xs font-medium text-emerald-700 hover:text-emerald-800 flex items-center gap-1 whitespace-nowrap"
+              className="text-xs font-medium text-emerald-700 hover:text-emerald-800 flex items-center gap-1 whitespace-nowrap min-h-[36px]"
             >
               <span>View all</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -394,7 +347,7 @@ export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection)
           <button
             type="button"
             onClick={() => onNavigate('ai')}
-            className="w-full py-2.5 px-4 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+            className="w-full min-h-[44px] sm:min-h-[38px] py-2 px-4 text-xs font-medium text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors touch-manipulation"
           >
             Open AI Assistant
           </button>

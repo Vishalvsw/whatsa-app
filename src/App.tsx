@@ -24,6 +24,7 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { WorkspaceSettingsPage } from './pages/WorkspaceSettingsPage';
+import { CreditBalancePage } from './pages/CreditBalancePage';
 import { PhasePlaceholderPage } from './pages/PhasePlaceholderPage';
 import type { NavSection, PublicPage } from './types';
 
@@ -191,22 +192,7 @@ export default function App() {
             />
           }
         />
-        <Route
-          path="billing"
-          element={
-            <PhasePlaceholderPage
-              title="Razorpay Billing & Plan Quotas"
-              phaseLabel="Phase 10 Roadmap"
-              description="Subscription tier management (Starter, Growth, Professional, Enterprise) and metered message usage enforcement."
-              deliverables={[
-                'Razorpay checkout & webhook verification',
-                'Monthly message quota tracking',
-                'Invoice history & GST details',
-                'Workspace seat limits',
-              ]}
-            />
-          }
-        />
+        <Route path="billing" element={<CreditBalancePage />} />
         <Route
           path="admin"
           element={

@@ -9,6 +9,7 @@ import {
   VerifyEmailSchema,
 } from '../../../../../packages/validation/index.ts';
 import { envConfig } from '../../config/env.ts';
+import { verifyFirebaseIdToken } from '../../lib/firebaseAdmin.ts';
 import {
   clearSessionCookie,
   createRateLimiter,
@@ -352,15 +353,49 @@ authRouter.post('/login', authRateLimiter, (req: AuthenticatedRequest, res) => {
   });
 });
 
-authRouter.post('/google', authRateLimiter, (req: AuthenticatedRequest, res) => {
-  const { firebaseUid, email, fullName, emailVerified } = req.body || {};
-  if (!firebaseUid || !email || typeof email !== 'string') {
-    res.status(400).json({ error: 'Google account identity (firebaseUid, email) is required.' });
+authRouter.post('/google', authRateLimiter, async (req: AuthenticatedRequest, res) => {
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : '';
+  const bodyToken =
+    typeof (req.body as { idToken?: unknown })?.idToken === 'string'
+      ? (req.body as { idToken: string }).idToken.trim()
+      : '';
+  const idToken = bodyToken || bearerToken;
+
+  if (!idToken || idToken.length < 20) {
+    res.status(400).json({
+      error: 'A valid Firebase ID token is required for Google authentication.',
+      code: 'MISSING_FIREBASE_TOKEN',
+    });
     return;
   }
 
+  let verified;
+  try {
+    verified = await verifyFirebaseIdToken(idToken);
+  } catch {
+    res.status(401).json({
+      error: 'Invalid or expired Firebase authentication token.',
+      code: 'INVALID_FIREBASE_TOKEN',
+    });
+    return;
+  }
+
+  if (!verified.emailVerified) {
+    res.status(403).json({
+      error: 'Your Google email address must be verified before signing in.',
+      code: 'EMAIL_NOT_VERIFIED',
+    });
+    return;
+  }
+
+  const firebaseUid = verified.uid;
+  const normalizedEmail = verified.email.trim().toLowerCase();
+
   const db = getTenantDb();
-  const normalizedEmail = email.trim().toLowerCase();
   let user = db.users.find(
     (u) => u.firebaseUid === firebaseUid || u.email.toLowerCase() === normalizedEmail
   );
@@ -370,16 +405,16 @@ authRouter.post('/google', authRateLimiter, (req: AuthenticatedRequest, res) => 
     const userId = makeId('usr');
     const orgId = makeId('org');
     const wsId = makeId('ws');
-    const displayName = String(fullName || normalizedEmail.split('@')[0]).trim();
+    const displayName = (verified.name || normalizedEmail.split('@')[0] || 'User').slice(0, 80);
 
     user = {
       id: userId,
       email: normalizedEmail,
       fullName: displayName,
       passwordHash: null,
-      emailVerified: Boolean(emailVerified ?? true),
+      emailVerified: true,
       authProvider: 'GOOGLE',
-      firebaseUid: String(firebaseUid),
+      firebaseUid,
       timezone: 'Asia/Kolkata',
       platformRole: normalizedEmail === 'v1suwagaraj@gmail.com' ? 'SUPER_ADMIN' : 'USER',
       createdAt: now,
@@ -418,8 +453,11 @@ authRouter.post('/google', authRateLimiter, (req: AuthenticatedRequest, res) => 
       createdAt: now,
     });
   } else {
-    user.firebaseUid = String(firebaseUid);
-    if (emailVerified) user.emailVerified = true;
+    user.firebaseUid = firebaseUid;
+    user.emailVerified = true;
+    if (verified.name && !user.fullName) {
+      user.fullName = verified.name.slice(0, 80);
+    }
   }
 
   const workspaces = listUserWorkspaces(user.id);

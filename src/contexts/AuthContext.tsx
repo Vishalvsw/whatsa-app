@@ -106,14 +106,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginWithGoogle = async () => {
     const fbUser = await signInWithGooglePopup();
+    const idToken = await fbUser.getIdToken();
     const data = await apiFetch<AuthSessionResponse>('/api/v1/auth/google', {
       method: 'POST',
-      body: JSON.stringify({
-        firebaseUid: fbUser.uid,
-        email: fbUser.email,
-        fullName: fbUser.displayName || fbUser.email?.split('@')[0] || 'User',
-        emailVerified: fbUser.emailVerified,
-      }),
+      body: JSON.stringify({ idToken }),
     });
     applyAuthResponse(data);
   };

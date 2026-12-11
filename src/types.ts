@@ -8,7 +8,8 @@ export type NavSection =
   | 'campaigns'
   | 'bulk-sender'
   | 'ai'
-  | 'whatsapp';
+  | 'whatsapp'
+  | 'billing';
 
 export interface OverviewMetrics {
   businessName: string;
@@ -47,6 +48,18 @@ export interface OverviewMetrics {
     failedTotal: number;
     deliveryRatePct: number | null;
     conversionRatePct: number | null;
+  };
+  credits: {
+    balance: number;
+    usedThisMonth: number;
+    totalUsed: number;
+    lowBalance: boolean;
+  };
+  thisMonth: {
+    label: string;
+    messagesSent: number;
+    creditsUsed: number;
+    campaignsCount: number;
   };
   performanceSeries: CampaignPerformancePoint[];
 }

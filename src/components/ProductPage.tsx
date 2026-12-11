@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight, CheckCircle2, FileSpreadsheet, ShieldCheck } from 'lucide-react';
+import heroWorkspaceImg from '../assets/images/hero_vsw_workspace_1795867329298.jpg';
 import type { PublicPage } from '../types';
 
 interface ProductPageProps {
@@ -133,7 +134,7 @@ export function ProductPage({ onOpenWorkspace, onNavigatePage }: ProductPageProp
             <div className="h-full min-h-[280px] rounded-xl border border-slate-200 overflow-hidden bg-slate-100">
               {!imgFailed ? (
                 <img
-                  src="/src/assets/images/hero_vsw_workspace_1795867329298.jpg"
+                  src={heroWorkspaceImg}
                   alt="Operations manager reviewing WhatsApp campaign analytics and contact compliance in VSW Campaign AI"
                   referrerPolicy="no-referrer"
                   onError={() => setImgFailed(true)}

@@ -15,6 +15,8 @@ export function useWorkspaceSocket(
       path: '/socket.io',
       transports: ['websocket', 'polling'],
       withCredentials: true,
+      reconnectionAttempts: 2,
+      reconnectionDelay: 1500,
     });
 
     socket.on('connect', () => {
@@ -23,6 +25,14 @@ export function useWorkspaceSocket(
 
     socket.on('workspace:notification', (payload: AppNotification) => {
       callbackRef.current?.(payload);
+    });
+
+    let connectFailures = 0;
+    socket.on('connect_error', () => {
+      connectFailures += 1;
+      if (connectFailures >= 2) {
+        socket.disconnect();
+      }
     });
 
     return () => {

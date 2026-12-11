@@ -1,6 +1,10 @@
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
+import {
+  markStoreDirty,
+  readProjectOrTmpFile,
+  registerPersistentStore,
+  writeLocalJsonSafe,
+} from '../../../../server/persistence.ts';
 import type {
   AppNotification,
   AuditLogEntry,
@@ -53,8 +57,8 @@ export interface TenantDatabase {
   notifications: AppNotification[];
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const DB_PATH = path.join(DATA_DIR, 'vsw-platform.json');
+const PLATFORM_STORE_KEY = 'vsw:platform:db:v1';
+const PLATFORM_FILE_NAME = 'vsw-platform.json';
 
 export function makeId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -134,18 +138,33 @@ function createInitialTenantDb(): TenantDatabase {
 
 let cachedTenantDb: TenantDatabase | null = null;
 
+registerPersistentStore({
+  key: PLATFORM_STORE_KEY,
+  localFileName: PLATFORM_FILE_NAME,
+  readSeedOrLocal: () => {
+    const raw = readProjectOrTmpFile(PLATFORM_FILE_NAME);
+    if (raw) return raw;
+    return JSON.stringify(createInitialTenantDb(), null, 2);
+  },
+  applyRawJson: (raw: string) => {
+    try {
+      cachedTenantDb = JSON.parse(raw) as TenantDatabase;
+    } catch {
+      cachedTenantDb = createInitialTenantDb();
+    }
+  },
+  getRawJson: () => JSON.stringify(cachedTenantDb ?? createInitialTenantDb(), null, 2),
+});
+
 export function getTenantDb(): TenantDatabase {
   if (cachedTenantDb) return cachedTenantDb;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (fs.existsSync(DB_PATH)) {
+  const existing = readProjectOrTmpFile(PLATFORM_FILE_NAME);
+  if (existing) {
     try {
-      const raw = fs.readFileSync(DB_PATH, 'utf8');
-      cachedTenantDb = JSON.parse(raw) as TenantDatabase;
+      cachedTenantDb = JSON.parse(existing) as TenantDatabase;
       return cachedTenantDb;
     } catch {
-      // Fallback to fresh store if corrupted
+      // Fallback to initial store if corrupted
     }
   }
   cachedTenantDb = createInitialTenantDb();
@@ -155,10 +174,8 @@ export function getTenantDb(): TenantDatabase {
 
 export function saveTenantDb(): void {
   if (!cachedTenantDb) return;
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  fs.writeFileSync(DB_PATH, JSON.stringify(cachedTenantDb, null, 2), 'utf8');
+  markStoreDirty(PLATFORM_STORE_KEY);
+  writeLocalJsonSafe(PLATFORM_FILE_NAME, JSON.stringify(cachedTenantDb, null, 2));
 }
 
 export function recordAuditLog(params: {

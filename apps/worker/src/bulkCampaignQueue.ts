@@ -325,6 +325,11 @@ async function processSingleMessageJob(payload: BulkMessageJobPayload, attempt =
     }
   }
 
+  if (attempt === 1 && (jobRec.status === 'DELIVERED' || jobRec.status === 'READ' || jobRec.status === 'FAILED')) {
+    const currentCredits = db.creditBalance ?? 1065;
+    db.creditBalance = Math.max(0, currentCredits - 1);
+  }
+
   jobRec.updatedAt = new Date().toISOString();
   recalculateRunCounters(run);
 }
