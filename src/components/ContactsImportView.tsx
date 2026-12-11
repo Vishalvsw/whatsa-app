@@ -10,6 +10,8 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
+import { TARGET_CAMPAIGN_CATEGORIES, getTargetCategoryLabel } from '../../packages/shared/index.ts';
+import type { BusinessType } from '../../packages/types/index.ts';
 import { apiFetch } from '../lib/api';
 import type { ContactItem, ImportInspectResponse, ImportJobItem } from '../types';
 
@@ -29,6 +31,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<'ALL' | BusinessType>('ALL');
   const [formatFilter, setFormatFilter] = useState('ALL');
   const [consentFilter, setConsentFilter] = useState('ALL');
   const [suppressedFilter, setSuppressedFilter] = useState('ALL');
@@ -38,6 +41,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
   const [phoneRaw, setPhoneRaw] = useState('');
   const [email, setEmail] = useState('');
   const [city, setCity] = useState('');
+  const [contactTargetCategory, setContactTargetCategory] = useState<BusinessType>('SCHOOL');
   const [consentStatus, setConsentStatus] = useState<'MISSING' | 'VERIFIED'>('MISSING');
 
   // Import state
@@ -47,6 +51,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [previewFilter, setPreviewFilter] = useState<'ALL' | 'ISSUES' | 'VALID'>('ALL');
   const [consentDefault, setConsentDefault] = useState<'MISSING' | 'UNDER_REVIEW'>('UNDER_REVIEW');
+  const [importTargetCategory, setImportTargetCategory] = useState<BusinessType>('SCHOOL');
   const [jobs, setJobs] = useState<ImportJobItem[]>([]);
   const [inspecting, setInspecting] = useState(false);
   const [running, setRunning] = useState(false);
@@ -56,6 +61,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
     try {
       const qs = new URLSearchParams({
         search,
+        targetCategory: categoryFilter,
         formatStatus: formatFilter,
         consentStatus: consentFilter,
         isSuppressed: suppressedFilter,
@@ -81,7 +87,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
 
   useEffect(() => {
     loadContacts();
-  }, [formatFilter, consentFilter, suppressedFilter]);
+  }, [categoryFilter, formatFilter, consentFilter, suppressedFilter]);
 
   useEffect(() => {
     loadJobs();
@@ -92,7 +98,14 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
     try {
       await apiFetch('/api/v1/contacts', {
         method: 'POST',
-        body: JSON.stringify({ fullName, phoneRaw, email, city, consentStatus }),
+        body: JSON.stringify({
+          fullName,
+          phoneRaw,
+          email,
+          city,
+          targetCategory: contactTargetCategory,
+          consentStatus,
+        }),
       });
       setFullName('');
       setPhoneRaw('');
@@ -192,6 +205,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
           csvText,
           columnMapping: mapping,
           consentDefault,
+          targetCategory: importTargetCategory,
         }),
       });
       onNotify(`Import completed: ${job.validRows} valid, ${job.invalidRows} invalid, ${job.duplicateRows} duplicates.`);
@@ -276,6 +290,18 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                 />
               </div>
               <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | BusinessType)}
+                className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="ALL">Category: All</option>
+                {TARGET_CAMPAIGN_CATEGORIES.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.label}
+                  </option>
+                ))}
+              </select>
+              <select
                 value={formatFilter}
                 onChange={(e) => setFormatFilter(e.target.value)}
                 className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-white"
@@ -336,7 +362,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
           {showAdd && (
             <form onSubmit={handleAddContact} className="p-5 bg-white border border-slate-200 rounded-xl space-y-4">
               <div className="font-display text-sm font-semibold text-slate-900">New Contact (Auto E.164 Normalization)</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
                 <input
                   type="text"
                   placeholder="Full Name"
@@ -366,6 +392,17 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                   onChange={(e) => setCity(e.target.value)}
                   className="px-3 py-2 text-sm border border-slate-200 rounded-lg"
                 />
+                <select
+                  value={contactTargetCategory}
+                  onChange={(e) => setContactTargetCategory(e.target.value as BusinessType)}
+                  className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                >
+                  {TARGET_CAMPAIGN_CATEGORIES.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
+                </select>
                 <select
                   value={consentStatus}
                   onChange={(e) => setConsentStatus(e.target.value as 'MISSING' | 'VERIFIED')}
@@ -403,6 +440,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                   <thead>
                     <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50">
                       <th className="py-2.5 px-4">Contact</th>
+                      <th className="py-2.5 px-4">Category</th>
                       <th className="py-2.5 px-4">Phone (E.164)</th>
                       <th className="py-2.5 px-4">Format & Dup</th>
                       <th className="py-2.5 px-4">Consent & Suppression</th>
@@ -416,6 +454,11 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                         <td className="py-3 px-4">
                           <div className="font-medium text-slate-900">{c.fullName || 'Unnamed Contact'}</div>
                           <div className="text-xs text-slate-500">{c.email || c.source}</div>
+                        </td>
+                        <td className="py-3 px-4 text-xs">
+                          <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded font-medium">
+                            {getTargetCategoryLabel(c.targetCategory)}
+                          </span>
                         </td>
                         <td className="py-3 px-4 font-mono text-xs tabular-nums">
                           <div className="text-slate-900">{c.phoneE164 || c.phoneRaw}</div>
@@ -476,7 +519,18 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                 <input type="file" accept=".csv,text/csv" onChange={handleFileChange} className="hidden" />
               </label>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={importTargetCategory}
+                  onChange={(e) => setImportTargetCategory(e.target.value as BusinessType)}
+                  className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-white"
+                >
+                  {TARGET_CAMPAIGN_CATEGORIES.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      Category: {cat.label}
+                    </option>
+                  ))}
+                </select>
                 <select
                   value={consentDefault}
                   onChange={(e) => setConsentDefault(e.target.value as 'MISSING' | 'UNDER_REVIEW')}

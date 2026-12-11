@@ -399,7 +399,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   // ── CONTACTS & BULK IMPORT ──────────────────────────────────────────────────
   app.get('/api/v1/contacts', (req, res) => {
     const db = getDb();
-    const { search, formatStatus, consentStatus, isSuppressed } = req.query;
+    const { search, formatStatus, consentStatus, isSuppressed, targetCategory } = req.query;
     let items = db.contacts.filter((c) => !c.deletedAt);
 
     if (formatStatus && formatStatus !== 'ALL') {
@@ -407,6 +407,9 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     }
     if (consentStatus && consentStatus !== 'ALL') {
       items = items.filter((c) => c.consentStatus === consentStatus);
+    }
+    if (targetCategory && targetCategory !== 'ALL') {
+      items = items.filter((c) => (c.targetCategory || 'GENERAL') === targetCategory);
     }
     if (isSuppressed === 'true') items = items.filter((c) => c.isSuppressed);
     if (isSuppressed === 'false') items = items.filter((c) => !c.isSuppressed);
@@ -427,7 +430,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   app.post('/api/v1/contacts', (req, res) => {
-    const { fullName, phoneRaw, email, city, consentStatus } = req.body || {};
+    const { fullName, phoneRaw, email, city, consentStatus, targetCategory } = req.body || {};
     const db = getDb();
     const validation = validateContactRow({ fullName, phoneRaw, email }, 'IN');
     const isDuplicate =
@@ -451,6 +454,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       email: email ? String(email).trim() : null,
       emailValid: validation.emailValid,
       city: city ? String(city).trim() : null,
+      targetCategory: targetCategory || 'GENERAL',
       source: 'manual_entry',
       formatStatus: validation.phone.valid ? 'VALID' : 'INVALID',
       duplicateStatus: isDuplicate ? 'DUPLICATE_IN_TENANT' : 'UNIQUE',
@@ -651,7 +655,13 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   app.post('/api/v1/imports/process', (req, res) => {
-    const { fileName, csvText, columnMapping = {}, consentDefault = 'UNDER_REVIEW' } = req.body || {};
+    const {
+      fileName,
+      csvText,
+      columnMapping = {},
+      consentDefault = 'UNDER_REVIEW',
+      targetCategory = 'GENERAL',
+    } = req.body || {};
     if (!csvText || typeof csvText !== 'string') {
       res.status(400).json({ error: 'CSV content is required' });
       return;
@@ -761,6 +771,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
         email: email.trim() || null,
         emailValid: validation.emailValid,
         city: city.trim() || null,
+        targetCategory: targetCategory || 'GENERAL',
         source: 'bulk_import',
         formatStatus: validation.phone.valid ? 'VALID' : 'INVALID',
         duplicateStatus: dupStatus,
@@ -915,7 +926,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   app.post('/api/v1/templates', (req, res) => {
-    const { name, category, language, brandColor, headerText, bodyText, footerText, ctaText, ctaUrl } = req.body || {};
+    const { name, category, targetCategory, language, brandColor, headerText, bodyText, footerText, ctaText, ctaUrl } = req.body || {};
     if (!name || !bodyText) {
       res.status(400).json({ error: 'Template name and body text are required' });
       return;
@@ -926,6 +937,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       id: uid('tpl'),
       name: String(name).trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_'),
       category: (category || 'MARKETING') as 'MARKETING' | 'UTILITY' | 'AUTHENTICATION',
+      targetCategory: targetCategory || 'GENERAL',
       language: (language || 'en') as 'en' | 'hi' | 'kn' | 'mr',
       brandColor: String(brandColor || '#16a34a'),
       headerText: String(headerText || ''),
@@ -963,7 +975,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   app.post('/api/v1/campaigns', (req, res) => {
-    const { name, objective, templateId, language } = req.body || {};
+    const { name, objective, templateId, language, targetCategory } = req.body || {};
     if (!name || !templateId) {
       res.status(400).json({ error: 'Campaign name and template are required' });
       return;
@@ -975,6 +987,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       templateId: String(templateId),
       name: String(name).trim(),
       objective: String(objective || '').trim(),
+      targetCategory: targetCategory || 'GENERAL',
       language: (language || 'en') as 'en' | 'hi' | 'kn' | 'mr',
       status: 'DRAFT',
       approvedAt: null,
@@ -996,6 +1009,38 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     res.status(201).json(campaign);
   });
 
+  app.patch('/api/v1/campaigns/:id', (req, res) => {
+    const db = getDb();
+    const campaign = db.campaigns.find((c) => c.id === req.params.id);
+    if (!campaign) {
+      res.status(404).json({ error: 'Campaign not found' });
+      return;
+    }
+    if (campaign.status === 'COMPLETED' || campaign.status === 'CANCELLED') {
+      res.status(400).json({ error: 'Completed or cancelled campaigns cannot be edited.' });
+      return;
+    }
+    const { name, objective, templateId, targetCategory, language } = req.body || {};
+    if (typeof name === 'string' && name.trim().length >= 2) {
+      campaign.name = name.trim();
+    }
+    if (typeof objective === 'string') {
+      campaign.objective = objective.trim();
+    }
+    if (typeof templateId === 'string' && templateId.trim()) {
+      campaign.templateId = templateId.trim();
+    }
+    if (typeof targetCategory === 'string' && targetCategory.trim()) {
+      campaign.targetCategory = targetCategory.trim() as Campaign['targetCategory'];
+    }
+    if (language === 'en' || language === 'hi' || language === 'kn' || language === 'mr') {
+      campaign.language = language;
+    }
+    campaign.updatedAt = new Date().toISOString();
+    saveDb();
+    res.json(campaign);
+  });
+
   app.post('/api/v1/campaigns/:id/validate-compliance', (req, res) => {
     const db = getDb();
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
@@ -1003,7 +1048,15 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       res.status(404).json({ error: 'Campaign not found' });
       return;
     }
-    const audience = db.contacts.filter((c) => !c.deletedAt);
+    const { audienceScope } = (req.body || {}) as { audienceScope?: 'ALL' | 'CATEGORY' };
+    let audience = db.contacts.filter((c) => !c.deletedAt);
+    if (
+      audienceScope === 'CATEGORY' &&
+      campaign.targetCategory &&
+      campaign.targetCategory !== 'GENERAL'
+    ) {
+      audience = audience.filter((c) => c.targetCategory === campaign.targetCategory);
+    }
     let noConsent = 0;
     let suppressed = 0;
     let invalidFormat = 0;

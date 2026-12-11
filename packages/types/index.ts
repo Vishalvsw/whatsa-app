@@ -8,12 +8,13 @@ export type UserRole =
 
 export type BusinessType =
   | 'SCHOOL'
-  | 'COLLEGE'
+  | 'HOME_CLEANING'
   | 'RESTAURANT'
-  | 'HOTEL'
-  | 'RETAIL'
-  | 'HOSPITAL_CLINIC'
   | 'REAL_ESTATE'
+  | 'RETAIL'
+  | 'HOTEL'
+  | 'HOSPITAL_CLINIC'
+  | 'COLLEGE'
   | 'MARKETING_AGENCY'
   | 'GENERAL';
 

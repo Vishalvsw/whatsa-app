@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { BusinessTypeSchema } from '../../../../../packages/validation/index.ts';
 import { getDb, saveDb, uid } from '../../../../../server/store';
 import type { Campaign, CampaignRecipient } from '../../../../../server/types';
 import {
@@ -29,6 +30,7 @@ const ValidateRequestSchema = z.object({
 const EnqueueRequestSchema = ValidateRequestSchema.extend({
   campaignName: z.string().trim().min(2, 'Campaign name is required').max(120),
   objective: z.string().trim().max(240).default('Bulk WhatsApp Campaign'),
+  targetCategory: BusinessTypeSchema.optional(),
   concurrency: z.number().int().min(1).max(20).default(4),
   throttleMs: z.number().int().min(0).max(5000).default(120),
 });
@@ -132,6 +134,7 @@ bulkSenderRouter.post('/enqueue', async (req, res) => {
     templateId: template.id,
     name: parsed.data.campaignName,
     objective: parsed.data.objective,
+    targetCategory: parsed.data.targetCategory || 'GENERAL',
     language: template.language,
     status: 'PROCESSING',
     approvedAt: now,

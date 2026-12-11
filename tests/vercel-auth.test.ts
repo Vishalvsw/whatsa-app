@@ -260,3 +260,47 @@ test('Unknown API routes return JSON 404 and CORS + HTTP methods work cleanly', 
   assert.ok((preflight.headers.get('access-control-allow-methods') || '').includes('DELETE'));
   assert.ok((preflight.headers.get('access-control-allow-methods') || '').includes('PUT'));
 });
+
+test('Target-category campaigns, simple campaign updates, and category contact filtering work cleanly', async () => {
+  const schoolContacts = await requestJson('/api/v1/contacts?targetCategory=SCHOOL');
+  assert.equal(schoolContacts.status, 200);
+  assert.ok(schoolContacts.body.items.length >= 1);
+  assert.ok(schoolContacts.body.items.every((c: any) => c.targetCategory === 'SCHOOL'));
+
+  const created = await requestJson('/api/v1/campaigns', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Weekend Home Cleaning Drive',
+      objective: 'Book sofa and kitchen deep cleaning',
+      templateId: 'tpl_home_cleaning',
+      targetCategory: 'HOME_CLEANING',
+    }),
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.targetCategory, 'HOME_CLEANING');
+
+  const updated = await requestJson(`/api/v1/campaigns/${created.body.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Restaurant Weekend Table Offer',
+      objective: 'Drive dinner reservations',
+      templateId: 'tpl_restaurant_special',
+      targetCategory: 'RESTAURANT',
+    }),
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.targetCategory, 'RESTAURANT');
+  assert.equal(updated.body.name, 'Restaurant Weekend Table Offer');
+
+  const validated = await requestJson(`/api/v1/campaigns/${created.body.id}/validate-compliance`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ audienceScope: 'CATEGORY' }),
+  });
+  assert.equal(validated.status, 200);
+  assert.equal(validated.body.status, 'READY_FOR_APPROVAL');
+  assert.ok(validated.body.eligibleCount >= 1);
+});
+

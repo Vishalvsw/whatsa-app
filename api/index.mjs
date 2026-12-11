@@ -849,12 +849,13 @@ var UserRoleSchema = z.enum([
 ]);
 var BusinessTypeSchema = z.enum([
   "SCHOOL",
-  "COLLEGE",
+  "HOME_CLEANING",
   "RESTAURANT",
-  "HOTEL",
-  "RETAIL",
-  "HOSPITAL_CLINIC",
   "REAL_ESTATE",
+  "RETAIL",
+  "HOTEL",
+  "HOSPITAL_CLINIC",
+  "COLLEGE",
   "MARKETING_AGENCY",
   "GENERAL"
 ]);
@@ -2201,6 +2202,7 @@ function buildInitialSeed() {
       email: "priya.sharma@example.in",
       emailValid: true,
       city: "Bengaluru",
+      targetCategory: "RETAIL",
       source: "web_checkout_optin",
       formatStatus: "VALID",
       duplicateStatus: "UNIQUE",
@@ -2222,6 +2224,7 @@ function buildInitialSeed() {
       email: "arjun.mehta@example.in",
       emailValid: true,
       city: "Mumbai",
+      targetCategory: "REAL_ESTATE",
       source: "pos_qr_optin",
       formatStatus: "VALID",
       duplicateStatus: "UNIQUE",
@@ -2243,6 +2246,7 @@ function buildInitialSeed() {
       email: "kavitha.g@example.in",
       emailValid: true,
       city: "Mysuru",
+      targetCategory: "SCHOOL",
       source: "web_checkout_optin",
       formatStatus: "VALID",
       duplicateStatus: "UNIQUE",
@@ -2253,6 +2257,50 @@ function buildInitialSeed() {
       deletedAt: null,
       createdAt: isoDaysAgo(15),
       updatedAt: isoDaysAgo(3)
+    },
+    {
+      id: "cnt_8",
+      importId: "imp_seed_1",
+      fullName: "Rohan Nair",
+      phoneRaw: "9845112200",
+      countryCode: "+91",
+      phoneE164: "+919845112200",
+      email: "rohan.nair@example.in",
+      emailValid: true,
+      city: "Bengaluru",
+      targetCategory: "HOME_CLEANING",
+      source: "web_booking_optin",
+      formatStatus: "VALID",
+      duplicateStatus: "UNIQUE",
+      whatsappEligibility: "ELIGIBLE_OBSERVED",
+      consentStatus: "VERIFIED",
+      isSuppressed: false,
+      qualityIssues: [],
+      deletedAt: null,
+      createdAt: isoDaysAgo(14),
+      updatedAt: isoDaysAgo(2)
+    },
+    {
+      id: "cnt_9",
+      importId: "imp_seed_1",
+      fullName: "Ananya Kulkarni",
+      phoneRaw: "9886778899",
+      countryCode: "+91",
+      phoneE164: "+919886778899",
+      email: "ananya.k@example.in",
+      emailValid: true,
+      city: "Pune",
+      targetCategory: "RESTAURANT",
+      source: "table_qr_optin",
+      formatStatus: "VALID",
+      duplicateStatus: "UNIQUE",
+      whatsappEligibility: "ELIGIBLE_OBSERVED",
+      consentStatus: "VERIFIED",
+      isSuppressed: false,
+      qualityIssues: [],
+      deletedAt: null,
+      createdAt: isoDaysAgo(13),
+      updatedAt: isoDaysAgo(1)
     },
     {
       id: "cnt_4",
@@ -2441,9 +2489,78 @@ function buildInitialSeed() {
   };
   const templates = [
     {
+      id: "tpl_school_admissions",
+      name: "school_admissions_update",
+      category: "UTILITY",
+      targetCategory: "SCHOOL",
+      language: "en",
+      brandColor: "#2563eb",
+      headerText: "Admissions Open 2026\u201327 \xB7 Campus Tour",
+      bodyText: "Hello {{1}}, admissions are open for our {{2}} campus. Reply to book a parent tour or view fee details.",
+      footerText: "Reply STOP anytime to opt out.",
+      ctaText: "Book Campus Visit",
+      ctaUrl: "https://www.vswdatasolutions.in",
+      approvalStatus: "APPROVED",
+      metaTemplateId: "meta_tpl_sch_01",
+      createdAt: isoDaysAgo(16),
+      updatedAt: isoDaysAgo(15)
+    },
+    {
+      id: "tpl_home_cleaning",
+      name: "home_cleaning_special",
+      category: "MARKETING",
+      targetCategory: "HOME_CLEANING",
+      language: "en",
+      brandColor: "#0284c7",
+      headerText: "Sparkling Home Deep Cleaning Offer",
+      bodyText: "Hi {{1}}, get 20% off full home, sofa & kitchen deep cleaning in {{2}} this week. Trained staff & eco-safe kits!",
+      footerText: "Reply STOP anytime to opt out.",
+      ctaText: "Book Cleaning Slot",
+      ctaUrl: "https://www.vswdatasolutions.in",
+      approvalStatus: "APPROVED",
+      metaTemplateId: "meta_tpl_cln_02",
+      createdAt: isoDaysAgo(15),
+      updatedAt: isoDaysAgo(14)
+    },
+    {
+      id: "tpl_restaurant_special",
+      name: "restaurant_weekend_special",
+      category: "MARKETING",
+      targetCategory: "RESTAURANT",
+      language: "en",
+      brandColor: "#ea580c",
+      headerText: "Weekend Table & Chef Special Offer",
+      bodyText: "Hello {{1}}! Enjoy our weekend feast in {{2}}\u2014reserve your table today and get a complimentary dessert on dining above \u20B9999.",
+      footerText: "Reply STOP anytime to opt out.",
+      ctaText: "Reserve Table",
+      ctaUrl: "https://www.vswdatasolutions.in",
+      approvalStatus: "APPROVED",
+      metaTemplateId: "meta_tpl_rst_03",
+      createdAt: isoDaysAgo(14),
+      updatedAt: isoDaysAgo(13)
+    },
+    {
+      id: "tpl_real_estate_visit",
+      name: "real_estate_site_visit",
+      category: "MARKETING",
+      targetCategory: "REAL_ESTATE",
+      language: "en",
+      brandColor: "#7c3aed",
+      headerText: "Priority Site Visit \xB7 2 & 3 BHK Homes",
+      bodyText: "Hi {{1}}, new luxury 2 & 3 BHK residences are ready near {{2}}. Book a priority weekend site visit with zero brokerage.",
+      footerText: "Reply STOP anytime to opt out.",
+      ctaText: "Schedule Site Visit",
+      ctaUrl: "https://www.vswdatasolutions.in",
+      approvalStatus: "APPROVED",
+      metaTemplateId: "meta_tpl_re_04",
+      createdAt: isoDaysAgo(13),
+      updatedAt: isoDaysAgo(12)
+    },
+    {
       id: "tpl_festive_vip",
       name: "festive_vip_early_access",
       category: "MARKETING",
+      targetCategory: "RETAIL",
       language: "en",
       brandColor: "#16a34a",
       headerText: "VSW Retail Hub \u2014 VIP Early Access",
@@ -2460,6 +2577,7 @@ function buildInitialSeed() {
       id: "tpl_order_utility",
       name: "order_dispatch_update_hi",
       category: "UTILITY",
+      targetCategory: "RETAIL",
       language: "hi",
       brandColor: "#0f766e",
       headerText: "VSW Retail Hub \u0911\u0930\u094D\u0921\u0930 \u0905\u092A\u0921\u0947\u091F",
@@ -2479,6 +2597,7 @@ function buildInitialSeed() {
       templateId: "tpl_festive_vip",
       name: "Festive VIP Early Access \u2014 Wave 1",
       objective: "Drive repeat orders from verified consent customers",
+      targetCategory: "RETAIL",
       language: "en",
       status: "COMPLETED",
       approvedAt: isoDaysAgo(3),
@@ -2525,9 +2644,10 @@ function buildInitialSeed() {
     },
     {
       id: "cmp_weekend_draft",
-      templateId: "tpl_festive_vip",
-      name: "Weekend Store Showcase",
-      objective: "Invite verified opt-ins to weekend showcase",
+      templateId: "tpl_home_cleaning",
+      name: "Weekend Deep Cleaning Special",
+      objective: "Invite verified homeowners to book 20% off sofa & kitchen cleaning",
+      targetCategory: "HOME_CLEANING",
       language: "en",
       status: "READY_FOR_APPROVAL",
       approvedAt: null,
@@ -3222,6 +3342,7 @@ var ValidateRequestSchema = z2.object({
 var EnqueueRequestSchema = ValidateRequestSchema.extend({
   campaignName: z2.string().trim().min(2, "Campaign name is required").max(120),
   objective: z2.string().trim().max(240).default("Bulk WhatsApp Campaign"),
+  targetCategory: BusinessTypeSchema.optional(),
   concurrency: z2.number().int().min(1).max(20).default(4),
   throttleMs: z2.number().int().min(0).max(5e3).default(120)
 });
@@ -3304,6 +3425,7 @@ bulkSenderRouter.post("/enqueue", async (req, res) => {
     templateId: template.id,
     name: parsed.data.campaignName,
     objective: parsed.data.objective,
+    targetCategory: parsed.data.targetCategory || "GENERAL",
     language: template.language,
     status: "PROCESSING",
     approvedAt: now,
@@ -4169,13 +4291,16 @@ function createApiApp(options = {}) {
   );
   app.get("/api/v1/contacts", (req, res) => {
     const db = getDb();
-    const { search, formatStatus, consentStatus, isSuppressed } = req.query;
+    const { search, formatStatus, consentStatus, isSuppressed, targetCategory } = req.query;
     let items = db.contacts.filter((c) => !c.deletedAt);
     if (formatStatus && formatStatus !== "ALL") {
       items = items.filter((c) => c.formatStatus === formatStatus);
     }
     if (consentStatus && consentStatus !== "ALL") {
       items = items.filter((c) => c.consentStatus === consentStatus);
+    }
+    if (targetCategory && targetCategory !== "ALL") {
+      items = items.filter((c) => (c.targetCategory || "GENERAL") === targetCategory);
     }
     if (isSuppressed === "true") items = items.filter((c) => c.isSuppressed);
     if (isSuppressed === "false") items = items.filter((c) => !c.isSuppressed);
@@ -4188,7 +4313,7 @@ function createApiApp(options = {}) {
     res.json({ items: items.slice(0, 200), total: items.length });
   });
   app.post("/api/v1/contacts", (req, res) => {
-    const { fullName, phoneRaw, email, city, consentStatus } = req.body || {};
+    const { fullName, phoneRaw, email, city, consentStatus, targetCategory } = req.body || {};
     const db = getDb();
     const validation = validateContactRow({ fullName, phoneRaw, email }, "IN");
     const isDuplicate = validation.phone.valid && validation.phone.e164 && db.contacts.some((c) => !c.deletedAt && c.phoneE164 === validation.phone.e164);
@@ -4204,6 +4329,7 @@ function createApiApp(options = {}) {
       email: email ? String(email).trim() : null,
       emailValid: validation.emailValid,
       city: city ? String(city).trim() : null,
+      targetCategory: targetCategory || "GENERAL",
       source: "manual_entry",
       formatStatus: validation.phone.valid ? "VALID" : "INVALID",
       duplicateStatus: isDuplicate ? "DUPLICATE_IN_TENANT" : "UNIQUE",
@@ -4383,7 +4509,13 @@ function createApiApp(options = {}) {
     });
   });
   app.post("/api/v1/imports/process", (req, res) => {
-    const { fileName, csvText, columnMapping = {}, consentDefault = "UNDER_REVIEW" } = req.body || {};
+    const {
+      fileName,
+      csvText,
+      columnMapping = {},
+      consentDefault = "UNDER_REVIEW",
+      targetCategory = "GENERAL"
+    } = req.body || {};
     if (!csvText || typeof csvText !== "string") {
       res.status(400).json({ error: "CSV content is required" });
       return;
@@ -4483,6 +4615,7 @@ function createApiApp(options = {}) {
         email: email.trim() || null,
         emailValid: validation.emailValid,
         city: city.trim() || null,
+        targetCategory: targetCategory || "GENERAL",
         source: "bulk_import",
         formatStatus: validation.phone.valid ? "VALID" : "INVALID",
         duplicateStatus: dupStatus,
@@ -4626,7 +4759,7 @@ function createApiApp(options = {}) {
     res.json(getDb().templates);
   });
   app.post("/api/v1/templates", (req, res) => {
-    const { name, category, language, brandColor, headerText, bodyText, footerText, ctaText, ctaUrl } = req.body || {};
+    const { name, category, targetCategory, language, brandColor, headerText, bodyText, footerText, ctaText, ctaUrl } = req.body || {};
     if (!name || !bodyText) {
       res.status(400).json({ error: "Template name and body text are required" });
       return;
@@ -4637,6 +4770,7 @@ function createApiApp(options = {}) {
       id: uid("tpl"),
       name: String(name).trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_"),
       category: category || "MARKETING",
+      targetCategory: targetCategory || "GENERAL",
       language: language || "en",
       brandColor: String(brandColor || "#16a34a"),
       headerText: String(headerText || ""),
@@ -4670,7 +4804,7 @@ function createApiApp(options = {}) {
     res.json(getDb().campaigns);
   });
   app.post("/api/v1/campaigns", (req, res) => {
-    const { name, objective, templateId, language } = req.body || {};
+    const { name, objective, templateId, language, targetCategory } = req.body || {};
     if (!name || !templateId) {
       res.status(400).json({ error: "Campaign name and template are required" });
       return;
@@ -4682,6 +4816,7 @@ function createApiApp(options = {}) {
       templateId: String(templateId),
       name: String(name).trim(),
       objective: String(objective || "").trim(),
+      targetCategory: targetCategory || "GENERAL",
       language: language || "en",
       status: "DRAFT",
       approvedAt: null,
@@ -4702,6 +4837,37 @@ function createApiApp(options = {}) {
     saveDb();
     res.status(201).json(campaign);
   });
+  app.patch("/api/v1/campaigns/:id", (req, res) => {
+    const db = getDb();
+    const campaign = db.campaigns.find((c) => c.id === req.params.id);
+    if (!campaign) {
+      res.status(404).json({ error: "Campaign not found" });
+      return;
+    }
+    if (campaign.status === "COMPLETED" || campaign.status === "CANCELLED") {
+      res.status(400).json({ error: "Completed or cancelled campaigns cannot be edited." });
+      return;
+    }
+    const { name, objective, templateId, targetCategory, language } = req.body || {};
+    if (typeof name === "string" && name.trim().length >= 2) {
+      campaign.name = name.trim();
+    }
+    if (typeof objective === "string") {
+      campaign.objective = objective.trim();
+    }
+    if (typeof templateId === "string" && templateId.trim()) {
+      campaign.templateId = templateId.trim();
+    }
+    if (typeof targetCategory === "string" && targetCategory.trim()) {
+      campaign.targetCategory = targetCategory.trim();
+    }
+    if (language === "en" || language === "hi" || language === "kn" || language === "mr") {
+      campaign.language = language;
+    }
+    campaign.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+    saveDb();
+    res.json(campaign);
+  });
   app.post("/api/v1/campaigns/:id/validate-compliance", (req, res) => {
     const db = getDb();
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
@@ -4709,7 +4875,11 @@ function createApiApp(options = {}) {
       res.status(404).json({ error: "Campaign not found" });
       return;
     }
-    const audience = db.contacts.filter((c) => !c.deletedAt);
+    const { audienceScope } = req.body || {};
+    let audience = db.contacts.filter((c) => !c.deletedAt);
+    if (audienceScope === "CATEGORY" && campaign.targetCategory && campaign.targetCategory !== "GENERAL") {
+      audience = audience.filter((c) => c.targetCategory === campaign.targetCategory);
+    }
     let noConsent = 0;
     let suppressed = 0;
     let invalidFormat = 0;

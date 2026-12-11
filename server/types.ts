@@ -1,3 +1,5 @@
+import type { BusinessType } from '../packages/types/index.ts';
+
 export type ContactFormatStatus = 'VALID' | 'INVALID';
 export type ContactDuplicateStatus = 'UNIQUE' | 'DUPLICATE_IN_FILE' | 'DUPLICATE_IN_TENANT';
 export type WhatsAppEligibilityStatus = 'UNKNOWN' | 'ELIGIBLE_OBSERVED' | 'DELIVERY_FAILED';
@@ -27,6 +29,7 @@ export interface Contact {
   email: string | null;
   emailValid: boolean | null;
   city: string | null;
+  targetCategory?: BusinessType;
   source: string;
   formatStatus: ContactFormatStatus;
   duplicateStatus: ContactDuplicateStatus;
@@ -106,6 +109,7 @@ export interface WhatsAppTemplate {
   id: string;
   name: string;
   category: TemplateCategory;
+  targetCategory?: BusinessType;
   language: 'en' | 'hi' | 'kn' | 'mr';
   brandColor: string;
   headerText: string;
@@ -134,6 +138,7 @@ export interface Campaign {
   templateId: string;
   name: string;
   objective: string;
+  targetCategory?: BusinessType;
   language: 'en' | 'hi' | 'kn' | 'mr';
   status: CampaignStatus;
   approvedAt: string | null;

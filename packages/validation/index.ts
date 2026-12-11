@@ -11,12 +11,13 @@ export const UserRoleSchema = z.enum([
 
 export const BusinessTypeSchema = z.enum([
   'SCHOOL',
-  'COLLEGE',
+  'HOME_CLEANING',
   'RESTAURANT',
-  'HOTEL',
-  'RETAIL',
-  'HOSPITAL_CLINIC',
   'REAL_ESTATE',
+  'RETAIL',
+  'HOTEL',
+  'HOSPITAL_CLINIC',
+  'COLLEGE',
   'MARKETING_AGENCY',
   'GENERAL',
 ]);

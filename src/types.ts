@@ -1,3 +1,5 @@
+import type { BusinessType } from '../packages/types/index';
+
 export type PublicPage = 'product' | 'pricing' | 'about' | 'policies';
 
 export type NavSection =
@@ -84,6 +86,7 @@ export interface ContactItem {
   email: string | null;
   emailValid: boolean | null;
   city: string | null;
+  targetCategory?: BusinessType;
   source: string;
   formatStatus: 'VALID' | 'INVALID';
   duplicateStatus: 'UNIQUE' | 'DUPLICATE_IN_FILE' | 'DUPLICATE_IN_TENANT';
@@ -178,6 +181,7 @@ export interface WhatsAppTemplateItem {
   id: string;
   name: string;
   category: 'MARKETING' | 'UTILITY' | 'AUTHENTICATION';
+  targetCategory?: BusinessType;
   language: 'en' | 'hi' | 'kn' | 'mr';
   brandColor: string;
   headerText: string;
@@ -196,6 +200,7 @@ export interface CampaignItem {
   templateId: string;
   name: string;
   objective: string;
+  targetCategory?: BusinessType;
   language: 'en' | 'hi' | 'kn' | 'mr';
   status: 'DRAFT' | 'READY_FOR_APPROVAL' | 'APPROVED' | 'PROCESSING' | 'PAUSED' | 'COMPLETED' | 'CANCELLED';
   approvedAt: string | null;

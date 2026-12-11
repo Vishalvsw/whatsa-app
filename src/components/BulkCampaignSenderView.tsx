@@ -19,6 +19,12 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { io } from 'socket.io-client';
+import {
+  TARGET_CAMPAIGN_CATEGORIES,
+  getTargetCategoryLabel,
+  type TargetCategoryPreset,
+} from '../../packages/shared/index.ts';
+import type { BusinessType } from '../../packages/types/index.ts';
 import { useAuth } from '../contexts/AuthContext';
 import { apiFetch } from '../lib/api';
 import type { ContactItem, WhatsAppTemplateItem } from '../types';
@@ -137,11 +143,13 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
 
   const [step, setStep] = useState<WizardStep>(1);
   const [campaignType, setCampaignType] = useState<CampaignTypeMode>('VIRTUAL_BUTTON');
-  const [campaignName, setCampaignName] = useState('Verified Audience Bulk Broadcast');
-  const [objective, setObjective] = useState('Deliver personalized approved WhatsApp updates');
+  const [targetCategory, setTargetCategory] = useState<BusinessType>('SCHOOL');
+  const [campaignName, setCampaignName] = useState('School Admissions & Parent Update');
+  const [objective, setObjective] = useState('Notify parents about admissions, PTM schedule, and campus tours');
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
   const [variableMappings, setVariableMappings] = useState<VariableMapping[]>([]);
   const [contactSearch, setContactSearch] = useState('');
+  const [contactCategoryFilter, setContactCategoryFilter] = useState<'ALL' | BusinessType>('ALL');
   const [targetAllContacts, setTargetAllContacts] = useState(true);
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [selectionInitialized, setSelectionInitialized] = useState(false);
@@ -195,10 +203,14 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
 
   useEffect(() => {
     if (!selectedTemplateId && templates.length > 0) {
-      const approved = templates.find((t) => t.approvalStatus === 'APPROVED') || templates[0];
-      setSelectedTemplateId(approved.id);
+      const preferred =
+        templates.find((t) => t.id === 'tpl_school_admissions' && t.approvalStatus === 'APPROVED') ||
+        templates.find((t) => t.targetCategory === targetCategory && t.approvalStatus === 'APPROVED') ||
+        templates.find((t) => t.approvalStatus === 'APPROVED') ||
+        templates[0];
+      setSelectedTemplateId(preferred.id);
     }
-  }, [templates, selectedTemplateId]);
+  }, [templates, selectedTemplateId, targetCategory]);
 
   useEffect(() => {
     if (!selectionInitialized && contacts.length > 0) {
@@ -222,16 +234,37 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
     setValidationResult(null);
   }, [selectedTemplateId]);
 
+  function selectTargetCategoryPreset(preset: TargetCategoryPreset) {
+    setTargetCategory(preset.id);
+    setCampaignName(preset.defaultCampaignName);
+    setObjective(preset.defaultObjective);
+    setValidationResult(null);
+    const matchedTpl =
+      templates.find((t) => t.id === preset.preferredTemplateId) ||
+      templates.find((t) => t.targetCategory === preset.id && t.approvalStatus === 'APPROVED') ||
+      templates.find((t) => t.targetCategory === preset.id) ||
+      templates.find((t) => t.approvalStatus === 'APPROVED') ||
+      templates[0];
+    if (matchedTpl) {
+      setSelectedTemplateId(matchedTpl.id);
+    }
+  }
+
   const filteredContacts = useMemo(() => {
     const q = contactSearch.trim().toLowerCase();
-    if (!q) return contacts;
-    return contacts.filter(
-      (c) =>
+    return contacts.filter((c) => {
+      if (contactCategoryFilter !== 'ALL' && (c.targetCategory || 'GENERAL') !== contactCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         (c.fullName || '').toLowerCase().includes(q) ||
         (c.phoneE164 || c.phoneRaw).toLowerCase().includes(q) ||
-        (c.city || '').toLowerCase().includes(q)
-    );
-  }, [contacts, contactSearch]);
+        (c.city || '').toLowerCase().includes(q) ||
+        getTargetCategoryLabel(c.targetCategory).toLowerCase().includes(q)
+      );
+    });
+  }, [contacts, contactSearch, contactCategoryFilter]);
 
   const previewText = useMemo(() => {
     if (!selectedTemplate) return '';
@@ -289,6 +322,7 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
         body: JSON.stringify({
           campaignName,
           objective,
+          targetCategory,
           templateId: selectedTemplateId,
           contactIds: targetAllContacts ? 'ALL' : selectedContactIds,
           variableMappings,
@@ -339,9 +373,33 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
     );
   }
 
+  function selectOnlyCategoryEligible(cat: BusinessType) {
+    setTargetAllContacts(false);
+    setContactCategoryFilter(cat);
+    setValidationResult(null);
+    setSelectedContactIds(
+      contacts
+        .filter(
+          (c) =>
+            (c.targetCategory || 'GENERAL') === cat &&
+            c.formatStatus === 'VALID' &&
+            c.consentStatus === 'VERIFIED' &&
+            !c.isSuppressed
+        )
+        .map((c) => c.id)
+    );
+  }
+
   const queueStatus = statusQuery.data;
   const activeRun = runDetailQuery.data;
   const targetCountDisplay = targetAllContacts ? totalDirectoryContacts : selectedContactIds.length;
+  const matchingCategoryEligibleCount = contacts.filter(
+    (c) =>
+      (c.targetCategory || 'GENERAL') === targetCategory &&
+      c.formatStatus === 'VALID' &&
+      c.consentStatus === 'VERIFIED' &&
+      !c.isSuppressed
+  ).length;
 
   const steps: Array<{ num: WizardStep; label: string }> = [
     { num: 1, label: 'Type' },
@@ -364,6 +422,10 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
           </p>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 pt-1 tabular-nums">
             <span className="font-medium text-emerald-700">
+              {getTargetCategoryLabel(targetCategory)}
+            </span>
+            <span className="text-slate-300" aria-hidden="true">·</span>
+            <span>
               {campaignType === 'VIRTUAL_BUTTON' ? 'Virtual Button CTA' : 'Standard Template'}
             </span>
             <span className="text-slate-300" aria-hidden="true">·</span>
@@ -407,9 +469,51 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
           })}
         </nav>
 
-        {/* Step 1: Campaign Type + Panel Rules */}
+        {/* Step 1: Target Business Category + Campaign Type */}
         {step === 1 && (
           <div className="space-y-5">
+            <Card className="border-slate-200/90 shadow-none">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base font-semibold text-slate-900">
+                  Target Business Category
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Pick your target industry so campaign name, objective, and message template auto-configure in one click.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {TARGET_CAMPAIGN_CATEGORIES.map((preset) => {
+                  const active = targetCategory === preset.id;
+                  const catContacts = contacts.filter(
+                    (c) => (c.targetCategory || 'GENERAL') === preset.id
+                  ).length;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => selectTargetCategoryPreset(preset)}
+                      className={`text-left p-3 rounded-xl border transition-colors ${
+                        active
+                          ? 'border-emerald-600 bg-emerald-50/70'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div
+                        className={`font-display text-xs font-semibold ${
+                          active ? 'text-emerald-800' : 'text-slate-900'
+                        }`}
+                      >
+                        {preset.shortLabel}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                        {catContacts} {catContacts === 1 ? 'contact' : 'contacts'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </CardContent>
+            </Card>
+
             <Card className="border-slate-200/90 shadow-none">
               <CardHeader>
                 <CardTitle className="text-base font-semibold text-slate-900">
@@ -555,7 +659,7 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="bulk-tpl" className="text-xs font-semibold text-slate-800">
-                    WhatsApp Template
+                    WhatsApp Template ({getTargetCategoryLabel(targetCategory)})
                   </Label>
                   <select
                     id="bulk-tpl"
@@ -565,7 +669,7 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
                   >
                     {templates.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.name} · {t.category} · {t.approvalStatus}
+                        {t.name} · {getTargetCategoryLabel(t.targetCategory)} · {t.approvalStatus}
                       </option>
                     ))}
                   </select>
@@ -720,6 +824,15 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
                     type="button"
                     variant="outline"
                     size="sm"
+                    onClick={() => selectOnlyCategoryEligible(targetCategory)}
+                    className="text-xs h-8 border-emerald-200 text-emerald-800 hover:bg-emerald-50"
+                  >
+                    Match {getTargetCategoryLabel(targetCategory)} ({matchingCategoryEligibleCount})
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
                     onClick={selectOnlyVerifiedEligible}
                     className="text-xs h-8"
                   >
@@ -731,6 +844,7 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
                     size="sm"
                     onClick={() => {
                       setTargetAllContacts(true);
+                      setContactCategoryFilter('ALL');
                       setValidationResult(null);
                       setSelectedContactIds(contacts.map((c) => c.id));
                     }}
@@ -754,14 +868,28 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
                 </div>
               </CardHeader>
               <CardContent className="space-y-3">
-                <div className="relative max-w-sm">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <Input
-                    value={contactSearch}
-                    onChange={(e) => setContactSearch(e.target.value)}
-                    placeholder="Search contacts by name, phone, or city..."
-                    className="pl-8 h-8 text-xs"
-                  />
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="relative flex-1 min-w-[210px] max-w-sm">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Input
+                      value={contactSearch}
+                      onChange={(e) => setContactSearch(e.target.value)}
+                      placeholder="Search name, phone, city, or category..."
+                      className="pl-8 h-8 text-xs"
+                    />
+                  </div>
+                  <select
+                    value={contactCategoryFilter}
+                    onChange={(e) => setContactCategoryFilter(e.target.value as 'ALL' | BusinessType)}
+                    className="h-8 rounded-md border border-input bg-white px-2.5 text-xs"
+                  >
+                    <option value="ALL">Category: All</option>
+                    {TARGET_CAMPAIGN_CATEGORIES.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="max-h-64 overflow-y-auto border border-slate-200 rounded-lg">
@@ -770,6 +898,7 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
                       <TableRow>
                         <TableHead className="w-10">Pick</TableHead>
                         <TableHead>Contact</TableHead>
+                        <TableHead>Category</TableHead>
                         <TableHead>Phone</TableHead>
                         <TableHead>City</TableHead>
                         <TableHead>Consent</TableHead>
@@ -792,6 +921,9 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
                             </TableCell>
                             <TableCell className="text-xs font-medium text-slate-900">
                               {c.fullName || 'Unnamed'}
+                            </TableCell>
+                            <TableCell className="text-xs text-slate-700">
+                              {getTargetCategoryLabel(c.targetCategory)}
                             </TableCell>
                             <TableCell className="font-mono text-xs text-slate-600">
                               {c.phoneE164 || c.phoneRaw}
@@ -985,6 +1117,12 @@ export function BulkCampaignSenderView({ onNotify }: { onNotify: (m: string) => 
                   <div className="py-2 flex justify-between gap-4">
                     <dt className="text-slate-500">Campaign Name</dt>
                     <dd className="font-semibold text-slate-900">{campaignName}</dd>
+                  </div>
+                  <div className="py-2 flex justify-between gap-4">
+                    <dt className="text-slate-500">Target Business Category</dt>
+                    <dd className="font-medium text-emerald-700">
+                      {getTargetCategoryLabel(targetCategory)}
+                    </dd>
                   </div>
                   <div className="py-2 flex justify-between gap-4">
                     <dt className="text-slate-500">Campaign Type</dt>

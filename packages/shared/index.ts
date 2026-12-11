@@ -67,15 +67,97 @@ export function hasPermission(role: UserRole | undefined | null, permission: Per
 
 export const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
   SCHOOL: 'School',
-  COLLEGE: 'College & University',
+  HOME_CLEANING: 'Home Cleaning Business',
   RESTAURANT: 'Restaurant & Cafe',
-  HOTEL: 'Hotel & Hospitality',
+  REAL_ESTATE: 'Real Estate Business',
   RETAIL: 'Retail & E-commerce',
+  HOTEL: 'Hotel & Hospitality',
   HOSPITAL_CLINIC: 'Hospital & Clinic',
-  REAL_ESTATE: 'Real Estate',
+  COLLEGE: 'College & University',
   MARKETING_AGENCY: 'Marketing Agency',
   GENERAL: 'General Business',
 };
+
+export interface TargetCategoryPreset {
+  id: BusinessType;
+  label: string;
+  shortLabel: string;
+  defaultCampaignName: string;
+  defaultObjective: string;
+  preferredTemplateId: string;
+}
+
+export const TARGET_CAMPAIGN_CATEGORIES: TargetCategoryPreset[] = [
+  {
+    id: 'SCHOOL',
+    label: 'School',
+    shortLabel: 'School',
+    defaultCampaignName: 'School Admissions & Parent Update',
+    defaultObjective: 'Notify parents about admissions, PTM schedule, and campus tours',
+    preferredTemplateId: 'tpl_school_admissions',
+  },
+  {
+    id: 'HOME_CLEANING',
+    label: 'Home Cleaning Business',
+    shortLabel: 'Home Cleaning',
+    defaultCampaignName: 'Home Deep Cleaning Weekend Offer',
+    defaultObjective: 'Promote full home, sofa, and kitchen cleaning slots',
+    preferredTemplateId: 'tpl_home_cleaning',
+  },
+  {
+    id: 'RESTAURANT',
+    label: 'Restaurant & Cafe',
+    shortLabel: 'Restaurant',
+    defaultCampaignName: 'Weekend Dining & Combo Special',
+    defaultObjective: 'Drive weekend table bookings and takeaway combo orders',
+    preferredTemplateId: 'tpl_restaurant_special',
+  },
+  {
+    id: 'REAL_ESTATE',
+    label: 'Real Estate Business',
+    shortLabel: 'Real Estate',
+    defaultCampaignName: 'Weekend Property Site Visit Invite',
+    defaultObjective: 'Invite qualified homebuyers for weekend site visits and floor plans',
+    preferredTemplateId: 'tpl_real_estate_visit',
+  },
+  {
+    id: 'RETAIL',
+    label: 'Retail & Store',
+    shortLabel: 'Retail',
+    defaultCampaignName: 'VIP Store Offer Broadcast',
+    defaultObjective: 'Drive store walk-ins and online orders with verified customer offers',
+    preferredTemplateId: 'tpl_festive_vip',
+  },
+  {
+    id: 'HOSPITAL_CLINIC',
+    label: 'Hospital & Clinic',
+    shortLabel: 'Clinic',
+    defaultCampaignName: 'Health Checkup & Appointment Alert',
+    defaultObjective: 'Share preventive health camp slots and appointment reminders',
+    preferredTemplateId: 'tpl_festive_vip',
+  },
+  {
+    id: 'HOTEL',
+    label: 'Hotel & Hospitality',
+    shortLabel: 'Hotel',
+    defaultCampaignName: 'Weekend Staycation & Room Offer',
+    defaultObjective: 'Promote seasonal room packages and direct WhatsApp bookings',
+    preferredTemplateId: 'tpl_festive_vip',
+  },
+  {
+    id: 'GENERAL',
+    label: 'General / All Businesses',
+    shortLabel: 'General',
+    defaultCampaignName: 'Verified Customer Broadcast',
+    defaultObjective: 'Deliver approved WhatsApp updates to verified opt-in contacts',
+    preferredTemplateId: 'tpl_festive_vip',
+  },
+];
+
+export function getTargetCategoryLabel(category?: BusinessType | string | null): string {
+  if (!category) return 'General';
+  return BUSINESS_TYPE_LABELS[category as BusinessType] || String(category).replace(/_/g, ' ');
+}
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   SUPER_ADMIN: 'Super Admin',
