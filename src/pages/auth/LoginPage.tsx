@@ -161,6 +161,21 @@ export function LoginPage() {
               </div>
             )}
 
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <Link
+                to="/auth/forgot-password"
+                className="font-medium text-slate-500 hover:text-slate-900"
+              >
+                Forgot password?
+              </Link>
+              <Link
+                to="/auth/register"
+                className="font-semibold text-emerald-700 hover:text-emerald-800"
+              >
+                Create workspace
+              </Link>
+            </div>
+
             <Button
               type="submit"
               disabled={isSubmitting}

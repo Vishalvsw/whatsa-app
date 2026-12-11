@@ -67,7 +67,7 @@ export function DummyLoginPage() {
   const [loadingPersona, setLoadingPersona] = useState<DummyPersona | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [dummyEnabled, setDummyEnabled] = useState(true);
+  const [dummyEnabled, setDummyEnabled] = useState<boolean | null>(null);
   const [requiresPasscode, setRequiresPasscode] = useState(false);
   const [passcode, setPasscode] = useState('');
 
@@ -80,7 +80,8 @@ export function DummyLoginPage() {
         setRequiresPasscode(Boolean(status.dummyLoginRequiresSecret));
       })
       .catch(() => {
-        // Keep page usable if status probe fails; server enforces policy on POST
+        if (!active) return;
+        setDummyEnabled(false);
       });
     return () => {
       active = false;
@@ -167,7 +168,7 @@ export function DummyLoginPage() {
           </p>
         </div>
 
-        {!dummyEnabled && (
+        {dummyEnabled === false && (
           <div
             role="status"
             className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950"
@@ -177,20 +178,28 @@ export function DummyLoginPage() {
               <div className="space-y-1">
                 <div className="font-semibold">Dummy login is disabled in production</div>
                 <p className="text-xs text-amber-900 leading-relaxed">
-                  For security, instant demo accounts are restricted in production unless explicitly enabled and protected with a server authorization secret.
+                  Create a real workspace account or sign in with your email and password. To authorize demo access in production, set ENABLE_DUMMY_LOGIN=true and DUMMY_LOGIN_SECRET in your server environment variables.
                 </p>
               </div>
             </div>
-            <Link
-              to="/auth/login"
-              className="min-h-[40px] px-4 py-2 inline-flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              Use Standard Login
-            </Link>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                to="/auth/register"
+                className="min-h-[40px] px-4 py-2 inline-flex items-center justify-center rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap"
+              >
+                Create Account
+              </Link>
+              <Link
+                to="/auth/login"
+                className="min-h-[40px] px-4 py-2 inline-flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap"
+              >
+                Sign In
+              </Link>
+            </div>
           </div>
         )}
 
-        {dummyEnabled && requiresPasscode && (
+        {dummyEnabled === true && requiresPasscode && (
           <div className="bg-white border border-slate-200 rounded-xl p-5 max-w-md space-y-2">
             <Label htmlFor="dummy-passcode" className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
               <KeyRound className="w-3.5 h-3.5 text-emerald-700" />
@@ -254,7 +263,7 @@ export function DummyLoginPage() {
                 <div className="space-y-2">
                   <Button
                     type="button"
-                    disabled={!dummyEnabled || loadingPersona !== null}
+                    disabled={dummyEnabled !== true || loadingPersona !== null}
                     onClick={() => handleDummySignIn(account.persona)}
                     className="w-full min-h-[44px] sm:min-h-[40px] bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg"
                   >
