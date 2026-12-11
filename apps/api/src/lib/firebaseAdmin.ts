@@ -1,6 +1,7 @@
+import fs from 'fs';
+import path from 'path';
 import { getApp, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import firebaseAppletConfig from '../../../../firebase-applet-config.json' with { type: 'json' };
 
 export interface VerifiedFirebaseUser {
   uid: string;
@@ -14,9 +15,31 @@ type TokenVerifier = (idToken: string) => Promise<VerifiedFirebaseUser>;
 let customVerifierForTest: TokenVerifier | null = null;
 let cachedAdminApp: App | null = null;
 
+const DEFAULT_FIREBASE_PROJECT_ID = 'gen-lang-client-0321984845';
+
+function readProjectIdFromAppletConfig(): string {
+  const candidates = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname || process.cwd(), '../../../../firebase-applet-config.json'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as { projectId?: unknown };
+        if (typeof parsed.projectId === 'string' && parsed.projectId.trim()) {
+          return parsed.projectId.trim();
+        }
+      }
+    } catch {
+      // Fall back to env or default projectId
+    }
+  }
+  return '';
+}
+
 function resolveFirebaseProjectId(): string {
   const fromEnv = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID;
-  const candidate = (fromEnv || firebaseAppletConfig.projectId || '').trim();
+  const candidate = (fromEnv || readProjectIdFromAppletConfig() || DEFAULT_FIREBASE_PROJECT_ID).trim();
   if (!candidate || candidate === 'remixed-project-id') {
     throw new Error('Firebase projectId is not configured.');
   }

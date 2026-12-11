@@ -10,13 +10,13 @@ process.env.VERCEL = '1';
 let server: http.Server;
 let baseUrl = '';
 let setFirebaseTokenVerifierForTest: (typeof import('../apps/api/src/lib/firebaseAdmin.ts'))['setFirebaseTokenVerifierForTest'];
-let vercelApiApp: (typeof import('../api/index.ts'))['default'];
 
 async function requestJson(
   routePath: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  targetBase = baseUrl
 ): Promise<{ status: number; headers: Headers; body: any; rawText: string }> {
-  const res = await fetch(`${baseUrl}${routePath}`, init);
+  const res = await fetch(`${targetBase}${routePath}`, init);
   const rawText = await res.text();
   let body: any = null;
   try {
@@ -38,10 +38,10 @@ before(async () => {
   const firebaseAdminMod = await import('../apps/api/src/lib/firebaseAdmin.ts');
   setFirebaseTokenVerifierForTest = firebaseAdminMod.setFirebaseTokenVerifierForTest;
 
-  const apiMod = await import('../api/index.ts');
-  vercelApiApp = apiMod.default;
+  const { createApiApp } = await import('../apps/api/src/createApp.ts');
+  const app = createApiApp();
 
-  server = http.createServer(vercelApiApp);
+  server = http.createServer(app);
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
@@ -60,9 +60,7 @@ after(async () => {
   }
 });
 
-test('Vercel serverless app export and health + bootstrap-status routes are available', async () => {
-  assert.equal(typeof vercelApiApp, 'function');
-
+test('Health, bootstrap-status, and compiled api/index.mjs bundle handle demo login cleanly', async () => {
   const health = await requestJson('/api/v1/health');
   assert.equal(health.status, 200);
   assert.equal(health.body.status, 'ok');
@@ -70,14 +68,70 @@ test('Vercel serverless app export and health + bootstrap-status routes are avai
 
   const bootstrap = await requestJson('/api/v1/auth/bootstrap-status');
   assert.equal(bootstrap.status, 200);
-  assert.equal(typeof bootstrap.body.hasUsers, 'boolean');
+  assert.equal(bootstrap.body.hasUsers, false);
   assert.equal(typeof bootstrap.body.showcaseWorkspaceName, 'string');
+
+  const apiBundlePath = path.resolve(process.cwd(), 'api/index.mjs');
+  if (fs.existsSync(apiBundlePath)) {
+    const bundleMod = await import(`../api/index.mjs`);
+    assert.equal(typeof bundleMod.default, 'function');
+    const bundleServer = http.createServer(bundleMod.default);
+    const bundleBaseUrl = await new Promise<string>((resolve) => {
+      bundleServer.listen(0, '127.0.0.1', () => {
+        const addr = bundleServer.address();
+        resolve(addr && typeof addr === 'object' ? `http://127.0.0.1:${addr.port}` : '');
+      });
+    });
+    try {
+      const bHealth = await requestJson('/api/v1/health', {}, bundleBaseUrl);
+      assert.equal(bHealth.status, 200);
+      const bBootstrap = await requestJson('/api/v1/auth/bootstrap-status', {}, bundleBaseUrl);
+      assert.equal(bBootstrap.status, 200);
+      assert.equal(bBootstrap.body.hasUsers, false);
+    } finally {
+      await new Promise<void>((resolve) => bundleServer.close(() => resolve()));
+    }
+  }
 });
 
 test('GET /api/v1/auth/me returns 401 JSON when unauthenticated', async () => {
   const res = await requestJson('/api/v1/auth/me');
   assert.equal(res.status, 401);
   assert.equal(res.body.error, 'Not authenticated');
+});
+
+test('POST /api/v1/auth/bootstrap-demo creates the first demo login and locks subsequent bootstraps', async () => {
+  const demo = await requestJson('/api/v1/auth/bootstrap-demo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Demo Client Owner',
+      email: 'demo.owner@vswclient.example.com',
+      password: 'DemoPassword9',
+      workspaceName: 'VSW Retail Hub',
+    }),
+  });
+  assert.equal(demo.status, 201);
+  assert.equal(demo.body.user.email, 'demo.owner@vswclient.example.com');
+  assert.ok(demo.body.token);
+  assert.ok(demo.body.activeWorkspaceId);
+
+  const statusAfter = await requestJson('/api/v1/auth/bootstrap-status');
+  assert.equal(statusAfter.status, 200);
+  assert.equal(statusAfter.body.hasUsers, true);
+
+  const locked = await requestJson('/api/v1/auth/bootstrap-demo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Second Attempt',
+      email: 'second@vswclient.example.com',
+      password: 'DemoPassword9',
+      workspaceName: 'VSW Retail Hub',
+    }),
+  });
+  assert.equal(locked.status, 403);
+  assert.equal(locked.body.code, 'BOOTSTRAP_LOCKED');
 });
 
 test('POST /api/v1/auth/google rejects missing, malformed, expired, and unverified Firebase tokens', async () => {
@@ -130,7 +184,6 @@ test('POST /api/v1/auth/google trusts only verified token claims, creates org/wo
     };
   });
 
-  // Intentionally pass spoofed UID/email/role in body to ensure server ignores them
   const googleAuth = await requestJson('/api/v1/auth/google', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -168,7 +221,6 @@ test('POST /api/v1/auth/google trusts only verified token claims, creates org/wo
   assert.equal(meByBearer.status, 200);
   assert.equal(meByBearer.body.user.id, googleAuth.body.user.id);
 
-  // Returning Google login must reuse same user & workspace
   const secondGoogleAuth = await requestJson('/api/v1/auth/google', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

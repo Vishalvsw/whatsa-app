@@ -1,5 +1,5 @@
 import dotenv from 'dotenv';
-import { createApiApp } from '../apps/api/src/createApp';
+import { createApiApp } from './createApp';
 
 dotenv.config();
 

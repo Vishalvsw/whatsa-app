@@ -76,8 +76,10 @@ export function LoginPage() {
           setMode('bootstrap');
         }
       })
-      .catch(() => {
-        // Ignore if status check fails; standard login remains available
+      .catch((err) => {
+        if (!active) return;
+        const msg = err instanceof Error ? err.message : 'Unable to reach authentication server';
+        setAuthError(`Demo setup check failed: ${msg}`);
       });
     return () => {
       active = false;
