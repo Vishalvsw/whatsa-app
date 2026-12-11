@@ -31,7 +31,7 @@ interface AuthContextValue {
   loading: boolean;
   firestoreConnected: boolean;
   login: (input: LoginInput) => Promise<void>;
-  loginDummy: (persona?: DummyPersona) => Promise<void>;
+  loginDummy: (persona?: DummyPersona, passcode?: string) => Promise<void>;
   register: (input: RegisterInput) => Promise<AuthSessionResponse['emailVerification']>;
   logout: () => Promise<void>;
   switchWorkspace: (workspaceId: string) => Promise<void>;
@@ -87,10 +87,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyAuthResponse(data);
   };
 
-  const loginDummy = async (persona: DummyPersona = 'owner') => {
+  const loginDummy = async (persona: DummyPersona = 'owner', passcode?: string) => {
     const data = await apiFetch<AuthSessionResponse>('/api/v1/auth/dummy-login', {
       method: 'POST',
-      body: JSON.stringify({ persona }),
+      body: JSON.stringify({
+        persona,
+        ...(passcode && passcode.trim() ? { passcode: passcode.trim() } : {}),
+      }),
     });
     applyAuthResponse(data);
   };

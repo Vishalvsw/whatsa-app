@@ -164,7 +164,6 @@ import crypto2 from "crypto";
 import fs2 from "fs";
 import os2 from "os";
 import path2 from "path";
-import IORedis from "ioredis";
 var stores = /* @__PURE__ */ new Map();
 var dirtyKeys = /* @__PURE__ */ new Set();
 var hydratedOnce = false;
@@ -178,11 +177,12 @@ function getKvRestConfig() {
   }
   return null;
 }
-function getRedisClient() {
+async function getRedisClient() {
   const redisUrl = process.env.REDIS_URL;
   if (!redisUrl || redisUnavailable) return null;
   if (!redisClient) {
-    redisClient = new IORedis(redisUrl, {
+    const { default: RedisCtor } = await import("ioredis");
+    redisClient = new RedisCtor(redisUrl, {
       maxRetriesPerRequest: 2,
       connectTimeout: 3e3,
       lazyConnect: true
@@ -227,15 +227,11 @@ function resolveWritableDataPath(fileName) {
   }
 }
 function readProjectOrTmpFile(fileName) {
-  const candidates = [
-    path2.join(os2.tmpdir(), "vsw-data", fileName),
-    path2.resolve(process.cwd(), ".data", fileName)
-  ];
   const isServerless = Boolean(
     process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
   );
-  const ordered = isServerless ? candidates : [...candidates].reverse();
-  for (const candidate of ordered) {
+  const candidates = isServerless ? [path2.join(os2.tmpdir(), "vsw-data", fileName)] : [path2.resolve(process.cwd(), ".data", fileName), path2.join(os2.tmpdir(), "vsw-data", fileName)];
+  for (const candidate of candidates) {
     try {
       if (fs2.existsSync(candidate)) {
         return fs2.readFileSync(candidate, "utf8");
@@ -308,7 +304,7 @@ async function ensureStoresHydrated() {
           await kvRestSet(store.key, initial);
         }
       } else if (status.mode === "redis-url") {
-        const client = getRedisClient();
+        const client = await getRedisClient();
         if (client) {
           if (client.status === "wait") {
             await client.connect();
@@ -349,7 +345,7 @@ async function flushPersistentStores() {
       if (status.mode === "vercel-kv-rest") {
         await kvRestSet(store.key, raw);
       } else if (status.mode === "redis-url") {
-        const client = getRedisClient();
+        const client = await getRedisClient();
         if (client) {
           if (client.status === "wait") {
             await client.connect();
@@ -803,8 +799,12 @@ var ResetMemberPasswordSchema = z.object({
 // apps/api/src/lib/firebaseAdmin.ts
 import fs3 from "fs";
 import path3 from "path";
-import { getApp, getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
+var FirebaseAdminRuntimeError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "FirebaseAdminRuntimeError";
+  }
+};
 var customVerifierForTest = null;
 var cachedAdminApp = null;
 var DEFAULT_FIREBASE_PROJECT_ID = "gen-lang-client-0321984845";
@@ -830,22 +830,39 @@ function resolveFirebaseProjectId() {
   const fromEnv = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID;
   const candidate = (fromEnv || readProjectIdFromAppletConfig() || DEFAULT_FIREBASE_PROJECT_ID).trim();
   if (!candidate || candidate === "remixed-project-id") {
-    throw new Error("Firebase projectId is not configured.");
+    throw new FirebaseAdminRuntimeError("Firebase projectId is not configured.");
   }
   return candidate;
 }
-function getFirebaseAdminApp() {
-  if (cachedAdminApp) return cachedAdminApp;
-  const projectId = resolveFirebaseProjectId();
-  cachedAdminApp = getApps().length > 0 ? getApp() : initializeApp({ projectId });
-  return cachedAdminApp;
+async function loadFirebaseAdminSdk() {
+  try {
+    const [appMod, authMod] = await Promise.all([
+      import("firebase-admin/app"),
+      import("firebase-admin/auth")
+    ]);
+    return { appMod, authMod };
+  } catch (err) {
+    const code = err?.code;
+    if (code === "ERR_REQUIRE_ESM") {
+      throw new FirebaseAdminRuntimeError(
+        "Firebase Admin SDK requires Node.js 22.x (or >=20.19) to load jwks-rsa ESM dependencies."
+      );
+    }
+    throw new FirebaseAdminRuntimeError(
+      err instanceof Error ? `Failed to initialize Firebase Admin SDK: ${err.message}` : "Failed to initialize Firebase Admin SDK."
+    );
+  }
 }
 async function verifyFirebaseIdToken(idToken) {
   if (customVerifierForTest) {
     return customVerifierForTest(idToken);
   }
-  const app2 = getFirebaseAdminApp();
-  const decoded = await getAuth(app2).verifyIdToken(idToken);
+  const { appMod, authMod } = await loadFirebaseAdminSdk();
+  if (!cachedAdminApp) {
+    const projectId = resolveFirebaseProjectId();
+    cachedAdminApp = appMod.getApps().length > 0 ? appMod.getApp() : appMod.initializeApp({ projectId });
+  }
+  const decoded = await authMod.getAuth(cachedAdminApp).verifyIdToken(idToken);
   if (!decoded.uid || !decoded.email) {
     throw new Error("Verified Firebase token is missing uid or email.");
   }
@@ -885,12 +902,49 @@ function issueSessionForUser(req, res, userId, activeWorkspaceId) {
   setSessionCookie(res, req, rawToken);
   return { session, rawToken, csrfToken };
 }
+function isProductionEnv() {
+  return process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+}
+function isDummyLoginEnabled() {
+  if (!isProductionEnv()) return true;
+  return process.env.ENABLE_DUMMY_LOGIN === "true" && (process.env.DUMMY_LOGIN_SECRET || "").trim().length >= 12;
+}
+function isDummySecretRequired() {
+  if (isProductionEnv()) return true;
+  return Boolean((process.env.DUMMY_LOGIN_SECRET || "").trim());
+}
+function extractDummySecret(req) {
+  const headerSecret = req.headers["x-dummy-auth-secret"];
+  if (typeof headerSecret === "string" && headerSecret.trim()) {
+    return headerSecret.trim();
+  }
+  const body = req.body;
+  if (typeof body?.passcode === "string" && body.passcode.trim()) {
+    return body.passcode.trim();
+  }
+  if (typeof body?.accessSecret === "string" && body.accessSecret.trim()) {
+    return body.accessSecret.trim();
+  }
+  return void 0;
+}
+function verifyDummyLoginSecret(providedSecret) {
+  const expected = (process.env.DUMMY_LOGIN_SECRET || "").trim();
+  if (!expected) {
+    return !isProductionEnv();
+  }
+  if (!providedSecret) return false;
+  const expectedDigest = crypto4.createHash("sha256").update(expected).digest();
+  const providedDigest = crypto4.createHash("sha256").update(providedSecret).digest();
+  return crypto4.timingSafeEqual(expectedDigest, providedDigest);
+}
 authRouter.get("/bootstrap-status", (_req, res) => {
   const db = getTenantDb();
   const showcaseWs = db.workspaces.find((w) => w.id === "ws_vsw_retail_hub") || db.workspaces[0];
   res.json({
     hasUsers: db.users.length > 0,
-    showcaseWorkspaceName: showcaseWs?.name || "VSW Retail Hub"
+    showcaseWorkspaceName: showcaseWs?.name || "VSW Retail Hub",
+    dummyLoginEnabled: isDummyLoginEnabled(),
+    dummyLoginRequiresSecret: isDummySecretRequired()
   });
 });
 authRouter.post("/bootstrap-demo", authRateLimiter, (req, res) => {
@@ -1188,6 +1242,21 @@ function ensureDummyUser(personaKey) {
   return { user, ws };
 }
 authRouter.post("/dummy-login", authRateLimiter, (req, res) => {
+  if (!isDummyLoginEnabled()) {
+    res.status(403).json({
+      error: "Dummy login is disabled in production. Sign in with a real workspace email and password.",
+      code: "DUMMY_LOGIN_DISABLED"
+    });
+    return;
+  }
+  const providedSecret = extractDummySecret(req);
+  if (isDummySecretRequired() && !verifyDummyLoginSecret(providedSecret)) {
+    res.status(403).json({
+      error: "A valid demo authorization passcode is required to use dummy login.",
+      code: "DUMMY_LOGIN_UNAUTHORIZED"
+    });
+    return;
+  }
   const rawPersona = req.body?.persona;
   const personaKey = rawPersona === "manager" || rawPersona === "agent" ? rawPersona : "owner";
   const { user, ws } = ensureDummyUser(personaKey);
@@ -1222,9 +1291,12 @@ authRouter.post("/login", authRateLimiter, (req, res) => {
   }
   const db = getTenantDb();
   const normalizedEmail = parsed.data.email.toLowerCase();
-  const matchedPersonaEntry = Object.entries(DUMMY_PERSONAS).find(([, p]) => p.email === normalizedEmail && p.password === parsed.data.password);
-  if (matchedPersonaEntry) {
-    ensureDummyUser(matchedPersonaEntry[0]);
+  const allowDemoAutoProvision = !isProductionEnv() || isDummyLoginEnabled() && verifyDummyLoginSecret(extractDummySecret(req));
+  if (allowDemoAutoProvision) {
+    const matchedPersonaEntry = Object.entries(DUMMY_PERSONAS).find(([, p]) => p.email === normalizedEmail && p.password === parsed.data.password);
+    if (matchedPersonaEntry) {
+      ensureDummyUser(matchedPersonaEntry[0]);
+    }
   }
   const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
   if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
@@ -1269,7 +1341,15 @@ authRouter.post("/google", authRateLimiter, async (req, res) => {
   let verified;
   try {
     verified = await verifyFirebaseIdToken(idToken);
-  } catch {
+  } catch (err) {
+    if (err instanceof FirebaseAdminRuntimeError) {
+      console.error("[VSW Auth] Firebase Admin initialization error:", err.message);
+      res.status(500).json({
+        error: "Google authentication verification service is temporarily unavailable.",
+        code: "FIREBASE_ADMIN_INIT_ERROR"
+      });
+      return;
+    }
     res.status(401).json({
       error: "Invalid or expired Firebase authentication token.",
       code: "INVALID_FIREBASE_TOKEN"
@@ -2448,8 +2528,6 @@ function uid(prefix) {
 }
 
 // apps/worker/src/bulkCampaignQueue.ts
-import { Queue, Worker } from "bullmq";
-import IORedis2 from "ioredis";
 var QUEUE_NAME = "vsw-bulk-whatsapp-send";
 var runsStore = [];
 var ioRef;
@@ -2469,7 +2547,11 @@ async function initBullMqIfConfigured() {
     return false;
   }
   try {
-    const connection = new IORedis2(redisUrl, {
+    const [{ Queue, Worker }, { default: IORedis }] = await Promise.all([
+      import("bullmq"),
+      import("ioredis")
+    ]);
+    const connection = new IORedis(redisUrl, {
       maxRetriesPerRequest: null,
       connectTimeout: 2500,
       lazyConnect: true
@@ -3469,14 +3551,17 @@ function sanitizeCsvCell(value) {
 }
 
 // server/ai.ts
-import { GoogleGenAI, Type } from "@google/genai";
-function getGeminiClient() {
+async function getGeminiSdk() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY") return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { "User-Agent": "aistudio-build" } }
-  });
+  const { GoogleGenAI: GoogleGenAICtor, Type } = await import("@google/genai");
+  return {
+    ai: new GoogleGenAICtor({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    }),
+    Type
+  };
 }
 function buildMvpMetrics(businessName, contacts, imports, campaigns) {
   const active = contacts.filter((c) => !c.deletedAt);
@@ -3525,8 +3610,9 @@ async function runMvpCampaignAssistant(params) {
   const wantsDraft = ["template", "draft", "welcome", "translate", "offer", "promo", "kannada", "hindi", "marathi"].some(
     (w) => qLower.includes(w)
   );
-  const ai = getGeminiClient();
-  if (ai) {
+  const gemini = await getGeminiSdk();
+  if (gemini) {
+    const { ai, Type } = gemini;
     const systemInstruction = `You are the VSW AI WhatsApp Campaign Assistant.
 STRICT RULES:
 1. Cite ONLY the real JSON metrics provided. Never invent delivery numbers or consent.
@@ -3622,8 +3708,9 @@ async function runMvpSupportReply(params) {
     };
   }
   const kbContext = matched.map((d) => `${d.title}: ${d.contentText}`).join("\n");
-  const ai = getGeminiClient();
-  if (ai) {
+  const gemini = await getGeminiSdk();
+  if (gemini) {
+    const { ai } = gemini;
     const response = await ai.models.generateContent({
       model: "gemini-4-hydrogen",
       contents: msg,
@@ -3697,12 +3784,12 @@ function isAllowedOrigin(origin, req) {
   return false;
 }
 function createApiApp(options = {}) {
-  const app2 = express();
-  app2.set("trust proxy", 1);
+  const app = express();
+  app.set("trust proxy", 1);
   if (options.io) {
     attachBulkSenderSocket(options.io);
   }
-  app2.use("/api", (req, res, next) => {
+  app.use("/api", (req, res, next) => {
     const origin = req.headers.origin;
     if (origin && isAllowedOrigin(origin, req)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
@@ -3720,9 +3807,9 @@ function createApiApp(options = {}) {
     }
     next();
   });
-  app2.use(express.json({ limit: "10mb" }));
-  app2.use(requestContextMiddleware);
-  app2.use("/api", async (req, res, next) => {
+  app.use(express.json({ limit: "10mb" }));
+  app.use(requestContextMiddleware);
+  app.use("/api", async (req, res, next) => {
     try {
       await ensureStoresHydrated();
       if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
@@ -3749,8 +3836,8 @@ function createApiApp(options = {}) {
       next(err);
     }
   });
-  app2.use("/api/v1", createRateLimiter({ windowMs: 6e4, max: 300, keyPrefix: "api" }));
-  app2.get("/api/v1/health", (_req, res) => {
+  app.use("/api/v1", createRateLimiter({ windowMs: 6e4, max: 300, keyPrefix: "api" }));
+  app.get("/api/v1/health", (_req, res) => {
     const persistence = getPersistenceStatus();
     res.json({
       status: "ok",
@@ -3763,11 +3850,11 @@ function createApiApp(options = {}) {
       workerQueue: getWorkerQueueStats()
     });
   });
-  app2.use("/api/v1/auth", authRouter);
-  app2.use("/api/v1/workspaces", createWorkspacesRouter(options.io));
-  app2.use("/api/v1/bulk-sender", bulkSenderRouter);
-  app2.use("/api/v1/webhooks", webhookRouter);
-  app2.get("/api/v1/overview", (_req, res) => {
+  app.use("/api/v1/auth", authRouter);
+  app.use("/api/v1/workspaces", createWorkspacesRouter(options.io));
+  app.use("/api/v1/bulk-sender", bulkSenderRouter);
+  app.use("/api/v1/webhooks", webhookRouter);
+  app.get("/api/v1/overview", (_req, res) => {
     const db = getDb();
     const metrics = buildMvpMetrics(db.businessName, db.contacts, db.contactImports, db.campaigns);
     const acceptedTotal = db.campaigns.reduce((s, c) => s + c.acceptedCount, 0);
@@ -3849,7 +3936,7 @@ function createApiApp(options = {}) {
       performanceSeries
     });
   });
-  app2.get(
+  app.get(
     "/api/v1/billing/credits",
     requireAuth,
     requireWorkspaceAccess("workspace:read"),
@@ -3917,7 +4004,7 @@ function createApiApp(options = {}) {
       });
     }
   );
-  app2.post(
+  app.post(
     "/api/v1/billing/credits/topup",
     requireAuth,
     requireWorkspaceAccess("billing:manage"),
@@ -3955,7 +4042,7 @@ function createApiApp(options = {}) {
       });
     }
   );
-  app2.get("/api/v1/contacts", (req, res) => {
+  app.get("/api/v1/contacts", (req, res) => {
     const db = getDb();
     const { search, formatStatus, consentStatus, isSuppressed } = req.query;
     let items = db.contacts.filter((c) => !c.deletedAt);
@@ -3975,7 +4062,7 @@ function createApiApp(options = {}) {
     }
     res.json({ items: items.slice(0, 200), total: items.length });
   });
-  app2.post("/api/v1/contacts", (req, res) => {
+  app.post("/api/v1/contacts", (req, res) => {
     const { fullName, phoneRaw, email, city, consentStatus } = req.body || {};
     const db = getDb();
     const validation = validateContactRow({ fullName, phoneRaw, email }, "IN");
@@ -4007,7 +4094,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.status(201).json(contact);
   });
-  app2.delete("/api/v1/contacts/:id", (req, res) => {
+  app.delete("/api/v1/contacts/:id", (req, res) => {
     const db = getDb();
     const contact = db.contacts.find((c) => c.id === req.params.id && !c.deletedAt);
     if (!contact) {
@@ -4018,7 +4105,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.json({ ok: true });
   });
-  app2.get("/api/v1/contacts/export", (_req, res) => {
+  app.get("/api/v1/contacts/export", (_req, res) => {
     const db = getDb();
     const contacts = db.contacts.filter((c) => !c.deletedAt);
     const lines = ["id,full_name,phone_e164,email,city,format_status,consent_status,is_suppressed"];
@@ -4031,7 +4118,7 @@ function createApiApp(options = {}) {
     res.setHeader("Content-Disposition", 'attachment; filename="vsw-contacts-mvp.csv"');
     res.send(lines.join("\n"));
   });
-  app2.post("/api/v1/imports/inspect", (req, res) => {
+  app.post("/api/v1/imports/inspect", (req, res) => {
     const { csvText, columnMapping: providedMapping } = req.body || {};
     if (!csvText || typeof csvText !== "string") {
       res.status(400).json({ error: "CSV content is required" });
@@ -4170,7 +4257,7 @@ function createApiApp(options = {}) {
       previewRows: validatedRows.slice(0, 100)
     });
   });
-  app2.post("/api/v1/imports/process", (req, res) => {
+  app.post("/api/v1/imports/process", (req, res) => {
     const { fileName, csvText, columnMapping = {}, consentDefault = "UNDER_REVIEW" } = req.body || {};
     if (!csvText || typeof csvText !== "string") {
       res.status(400).json({ error: "CSV content is required" });
@@ -4300,10 +4387,10 @@ function createApiApp(options = {}) {
     saveDb();
     res.status(201).json(job);
   });
-  app2.get("/api/v1/imports", (_req, res) => {
+  app.get("/api/v1/imports", (_req, res) => {
     res.json(getDb().contactImports);
   });
-  app2.get("/api/v1/imports/:id/errors.csv", (req, res) => {
+  app.get("/api/v1/imports/:id/errors.csv", (req, res) => {
     const job = getDb().contactImports.find((i) => i.id === req.params.id);
     if (!job) {
       res.status(404).json({ error: "Import job not found" });
@@ -4319,7 +4406,7 @@ function createApiApp(options = {}) {
     res.setHeader("Content-Disposition", `attachment; filename="${job.id}_errors.csv"`);
     res.send(lines.join("\n"));
   });
-  app2.get("/api/v1/consent", (_req, res) => {
+  app.get("/api/v1/consent", (_req, res) => {
     const db = getDb();
     const contacts = db.contacts.filter((c) => !c.deletedAt);
     const records = db.consentRecords.map((r) => {
@@ -4345,7 +4432,7 @@ function createApiApp(options = {}) {
       suppressionList: db.suppressionList
     });
   });
-  app2.post("/api/v1/consent/record", (req, res) => {
+  app.post("/api/v1/consent/record", (req, res) => {
     const { contactId, consentSource, evidenceRef } = req.body || {};
     const db = getDb();
     const contact = db.contacts.find((c) => c.id === contactId && !c.deletedAt);
@@ -4376,7 +4463,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.status(201).json(rec);
   });
-  app2.post("/api/v1/consent/:id/review", (req, res) => {
+  app.post("/api/v1/consent/:id/review", (req, res) => {
     const { decision } = req.body || {};
     if (decision !== "VERIFIED" && decision !== "MISSING") {
       res.status(400).json({ error: "Decision must be VERIFIED or MISSING" });
@@ -4399,7 +4486,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.json(rec);
   });
-  app2.post("/api/v1/consent/opt-out", (req, res) => {
+  app.post("/api/v1/consent/opt-out", (req, res) => {
     const { phoneRaw, reason } = req.body || {};
     const norm = normalizePhoneE164(phoneRaw, void 0, "IN");
     if (!norm.valid || !norm.e164) {
@@ -4410,10 +4497,10 @@ function createApiApp(options = {}) {
     saveDb();
     res.status(201).json({ ok: true, phoneE164: norm.e164 });
   });
-  app2.get("/api/v1/templates", (_req, res) => {
+  app.get("/api/v1/templates", (_req, res) => {
     res.json(getDb().templates);
   });
-  app2.post("/api/v1/templates", (req, res) => {
+  app.post("/api/v1/templates", (req, res) => {
     const { name, category, language, brandColor, headerText, bodyText, footerText, ctaText, ctaUrl } = req.body || {};
     if (!name || !bodyText) {
       res.status(400).json({ error: "Template name and body text are required" });
@@ -4441,7 +4528,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.status(201).json(tpl);
   });
-  app2.post("/api/v1/templates/:id/submit", (req, res) => {
+  app.post("/api/v1/templates/:id/submit", (req, res) => {
     const db = getDb();
     const tpl = db.templates.find((t) => t.id === req.params.id);
     if (!tpl) {
@@ -4454,10 +4541,10 @@ function createApiApp(options = {}) {
     saveDb();
     res.json(tpl);
   });
-  app2.get("/api/v1/campaigns", (_req, res) => {
+  app.get("/api/v1/campaigns", (_req, res) => {
     res.json(getDb().campaigns);
   });
-  app2.post("/api/v1/campaigns", (req, res) => {
+  app.post("/api/v1/campaigns", (req, res) => {
     const { name, objective, templateId, language } = req.body || {};
     if (!name || !templateId) {
       res.status(400).json({ error: "Campaign name and template are required" });
@@ -4490,7 +4577,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.status(201).json(campaign);
   });
-  app2.post("/api/v1/campaigns/:id/validate-compliance", (req, res) => {
+  app.post("/api/v1/campaigns/:id/validate-compliance", (req, res) => {
     const db = getDb();
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
     if (!campaign) {
@@ -4535,7 +4622,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.json(campaign);
   });
-  app2.post("/api/v1/campaigns/:id/approve", (req, res) => {
+  app.post("/api/v1/campaigns/:id/approve", (req, res) => {
     const db = getDb();
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
     if (!campaign) {
@@ -4554,7 +4641,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.json(campaign);
   });
-  app2.post("/api/v1/campaigns/:id/dispatch", (req, res) => {
+  app.post("/api/v1/campaigns/:id/dispatch", (req, res) => {
     const db = getDb();
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
     if (!campaign) {
@@ -4605,7 +4692,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.json(campaign);
   });
-  app2.post("/api/v1/campaigns/:id/cancel", (req, res) => {
+  app.post("/api/v1/campaigns/:id/cancel", (req, res) => {
     const db = getDb();
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
     if (!campaign) {
@@ -4617,7 +4704,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.json(campaign);
   });
-  app2.post("/api/v1/ai/campaign-chat", async (req, res) => {
+  app.post("/api/v1/ai/campaign-chat", async (req, res) => {
     try {
       const { prompt, targetLanguage = "en", tone = "professional" } = req.body || {};
       if (!prompt || !String(prompt).trim()) {
@@ -4637,10 +4724,10 @@ function createApiApp(options = {}) {
       res.status(502).json({ error: err instanceof Error ? err.message : "AI assistant error" });
     }
   });
-  app2.get("/api/v1/ai/knowledge", (_req, res) => {
+  app.get("/api/v1/ai/knowledge", (_req, res) => {
     res.json(getDb().knowledgeDocuments);
   });
-  app2.post("/api/v1/ai/knowledge", (req, res) => {
+  app.post("/api/v1/ai/knowledge", (req, res) => {
     const { title, docType = "FAQ", contentText } = req.body || {};
     if (!title || !contentText) {
       res.status(400).json({ error: "Title and content are required" });
@@ -4658,7 +4745,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.status(201).json(doc);
   });
-  app2.post("/api/v1/ai/support-test", async (req, res) => {
+  app.post("/api/v1/ai/support-test", async (req, res) => {
     try {
       const { customerMessage, phoneRaw } = req.body || {};
       if (!customerMessage || !String(customerMessage).trim()) {
@@ -4691,7 +4778,7 @@ function createApiApp(options = {}) {
       res.status(502).json({ error: err instanceof Error ? err.message : "AI support test failed" });
     }
   });
-  app2.get("/api/v1/whatsapp", (_req, res) => {
+  app.get("/api/v1/whatsapp", (_req, res) => {
     const db = getDb();
     res.json({
       account: {
@@ -4700,7 +4787,7 @@ function createApiApp(options = {}) {
       }
     });
   });
-  app2.post("/api/v1/whatsapp", (req, res) => {
+  app.post("/api/v1/whatsapp", (req, res) => {
     const { wabaId, phoneNumberId, displayPhoneNumber, verifiedName, mode, accessToken } = req.body || {};
     if (!wabaId || !phoneNumberId) {
       res.status(400).json({ error: "WABA ID and Phone Number ID are required" });
@@ -4727,7 +4814,7 @@ function createApiApp(options = {}) {
     saveDb();
     res.json({ account: { ...db.whatsappAccount, maskedToken: db.credential.maskedHint } });
   });
-  app2.post("/api/v1/whatsapp/test", (_req, res) => {
+  app.post("/api/v1/whatsapp/test", (_req, res) => {
     const db = getDb();
     db.whatsappAccount.lastTestedAt = (/* @__PURE__ */ new Date()).toISOString();
     db.whatsappAccount.lastError = null;
@@ -4738,7 +4825,7 @@ function createApiApp(options = {}) {
       account: { ...db.whatsappAccount, maskedToken: db.credential.maskedHint }
     });
   });
-  app2.post("/api/v1/whatsapp/simulate-optout-webhook", (req, res) => {
+  app.post("/api/v1/whatsapp/simulate-optout-webhook", (req, res) => {
     const { phoneRaw, text = "STOP" } = req.body || {};
     const norm = normalizePhoneE164(phoneRaw || "+919845011223", void 0, "IN");
     const phoneE164 = norm.e164 || "+919845011223";
@@ -4752,20 +4839,46 @@ function createApiApp(options = {}) {
     }
     res.json({ ok: true, phoneE164, signatureValid: valid, suppressed: Boolean(kw) });
   });
-  app2.use("/api", (req, res) => {
+  app.use("/api", (req, res) => {
     res.status(404).json({
       error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
       code: "API_NOT_FOUND"
     });
   });
-  app2.use("/api/v1", centralizedErrorHandler);
-  return app2;
+  app.use("/api", centralizedErrorHandler);
+  return app;
 }
 
 // apps/api/src/vercelEntry.ts
-dotenv.config();
-var app = createApiApp();
-var vercelEntry_default = app;
+try {
+  dotenv.config({ quiet: true });
+} catch {
+}
+var cachedApp = null;
+function getApp() {
+  if (!cachedApp) {
+    cachedApp = createApiApp();
+  }
+  return cachedApp;
+}
+function handler(req, res) {
+  try {
+    const app = getApp();
+    return app(req, res);
+  } catch (err) {
+    console.error("[VSW Vercel Handler Error]", err);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(
+        JSON.stringify({
+          error: "Server initialization error.",
+          code: "SERVERLESS_INIT_ERROR"
+        })
+      );
+    }
+  }
+}
 export {
-  vercelEntry_default as default
+  handler as default
 };

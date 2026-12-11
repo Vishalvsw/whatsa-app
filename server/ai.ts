@@ -1,13 +1,20 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import type { GoogleGenAI } from '@google/genai';
 import type { Campaign, Contact, ContactImport, KnowledgeDocument } from './types';
 
-function getGeminiClient(): GoogleGenAI | null {
+async function getGeminiSdk(): Promise<{
+  ai: GoogleGenAI;
+  Type: typeof import('@google/genai').Type;
+} | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  const { GoogleGenAI: GoogleGenAICtor, Type } = await import('@google/genai');
+  return {
+    ai: new GoogleGenAICtor({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    }),
+    Type,
+  };
 }
 
 export interface RealMvpMetrics {
@@ -99,8 +106,9 @@ export async function runMvpCampaignAssistant(params: {
     (w) => qLower.includes(w)
   );
 
-  const ai = getGeminiClient();
-  if (ai) {
+  const gemini = await getGeminiSdk();
+  if (gemini) {
+    const { ai, Type } = gemini;
     const systemInstruction = `You are the VSW AI WhatsApp Campaign Assistant.
 STRICT RULES:
 1. Cite ONLY the real JSON metrics provided. Never invent delivery numbers or consent.
@@ -229,8 +237,9 @@ export async function runMvpSupportReply(params: {
   }
 
   const kbContext = matched.map((d) => `${d.title}: ${d.contentText}`).join('\n');
-  const ai = getGeminiClient();
-  if (ai) {
+  const gemini = await getGeminiSdk();
+  if (gemini) {
+    const { ai } = gemini;
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
       contents: msg,

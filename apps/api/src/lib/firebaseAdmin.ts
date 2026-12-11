@@ -1,13 +1,19 @@
 import fs from 'fs';
 import path from 'path';
-import { getApp, getApps, initializeApp, type App } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import type { App } from 'firebase-admin/app';
 
 export interface VerifiedFirebaseUser {
   uid: string;
   email: string;
   emailVerified: boolean;
   name?: string;
+}
+
+export class FirebaseAdminRuntimeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FirebaseAdminRuntimeError';
+  }
 }
 
 type TokenVerifier = (idToken: string) => Promise<VerifiedFirebaseUser>;
@@ -41,16 +47,29 @@ function resolveFirebaseProjectId(): string {
   const fromEnv = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID;
   const candidate = (fromEnv || readProjectIdFromAppletConfig() || DEFAULT_FIREBASE_PROJECT_ID).trim();
   if (!candidate || candidate === 'remixed-project-id') {
-    throw new Error('Firebase projectId is not configured.');
+    throw new FirebaseAdminRuntimeError('Firebase projectId is not configured.');
   }
   return candidate;
 }
 
-function getFirebaseAdminApp(): App {
-  if (cachedAdminApp) return cachedAdminApp;
-  const projectId = resolveFirebaseProjectId();
-  cachedAdminApp = getApps().length > 0 ? getApp() : initializeApp({ projectId });
-  return cachedAdminApp;
+async function loadFirebaseAdminSdk() {
+  try {
+    const [appMod, authMod] = await Promise.all([
+      import('firebase-admin/app'),
+      import('firebase-admin/auth'),
+    ]);
+    return { appMod, authMod };
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'ERR_REQUIRE_ESM') {
+      throw new FirebaseAdminRuntimeError(
+        'Firebase Admin SDK requires Node.js 22.x (or >=20.19) to load jwks-rsa ESM dependencies.'
+      );
+    }
+    throw new FirebaseAdminRuntimeError(
+      err instanceof Error ? `Failed to initialize Firebase Admin SDK: ${err.message}` : 'Failed to initialize Firebase Admin SDK.'
+    );
+  }
 }
 
 export function setFirebaseTokenVerifierForTest(verifier: TokenVerifier | null): void {
@@ -62,8 +81,13 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
     return customVerifierForTest(idToken);
   }
 
-  const app = getFirebaseAdminApp();
-  const decoded = await getAuth(app).verifyIdToken(idToken);
+  const { appMod, authMod } = await loadFirebaseAdminSdk();
+  if (!cachedAdminApp) {
+    const projectId = resolveFirebaseProjectId();
+    cachedAdminApp = appMod.getApps().length > 0 ? appMod.getApp() : appMod.initializeApp({ projectId });
+  }
+
+  const decoded = await authMod.getAuth(cachedAdminApp).verifyIdToken(idToken);
 
   if (!decoded.uid || !decoded.email) {
     throw new Error('Verified Firebase token is missing uid or email.');

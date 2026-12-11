@@ -357,3 +357,82 @@ test('POST /api/v1/auth/dummy-login and dummy credentials sign in cleanly', asyn
   assert.equal(dummyManagerViaLogin.body.workspaces[0].role, 'CAMPAIGN_MANAGER');
 });
 
+test('Production disables dummy-login unless ENABLE_DUMMY_LOGIN and DUMMY_LOGIN_SECRET are authorized', async () => {
+  const prevNodeEnv = process.env.NODE_ENV;
+  const prevVercelEnv = process.env.VERCEL_ENV;
+  const prevEnableDummy = process.env.ENABLE_DUMMY_LOGIN;
+  const prevDummySecret = process.env.DUMMY_LOGIN_SECRET;
+
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.VERCEL_ENV = 'production';
+    delete process.env.ENABLE_DUMMY_LOGIN;
+    delete process.env.DUMMY_LOGIN_SECRET;
+
+    const statusDisabled = await requestJson('/api/v1/auth/bootstrap-status');
+    assert.equal(statusDisabled.status, 200);
+    assert.equal(statusDisabled.body.dummyLoginEnabled, false);
+    assert.equal(statusDisabled.body.dummyLoginRequiresSecret, true);
+
+    const disabledRes = await requestJson('/api/v1/auth/dummy-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ persona: 'owner' }),
+    });
+    assert.equal(disabledRes.status, 403);
+    assert.equal(disabledRes.body.code, 'DUMMY_LOGIN_DISABLED');
+
+    // Agent persona was never provisioned yet; in production /login must not auto-create it
+    const unprovisionedAgent = await requestJson('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'agent.demo@vswcampaign.ai',
+        password: 'DemoPass123',
+      }),
+    });
+    assert.equal(unprovisionedAgent.status, 401);
+
+    // Explicitly enable with a strong secret -> must still reject unauthorized callers
+    process.env.ENABLE_DUMMY_LOGIN = 'true';
+    process.env.DUMMY_LOGIN_SECRET = 'prod-demo-secret-9988';
+
+    const missingPasscode = await requestJson('/api/v1/auth/dummy-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ persona: 'agent' }),
+    });
+    assert.equal(missingPasscode.status, 403);
+    assert.equal(missingPasscode.body.code, 'DUMMY_LOGIN_UNAUTHORIZED');
+
+    const wrongPasscode = await requestJson('/api/v1/auth/dummy-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ persona: 'agent', passcode: 'wrong-secret' }),
+    });
+    assert.equal(wrongPasscode.status, 403);
+    assert.equal(wrongPasscode.body.code, 'DUMMY_LOGIN_UNAUTHORIZED');
+
+    const authorizedDummy = await requestJson('/api/v1/auth/dummy-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ persona: 'agent', passcode: 'prod-demo-secret-9988' }),
+    });
+    assert.equal(authorizedDummy.status, 200);
+    assert.equal(authorizedDummy.body.user.email, 'agent.demo@vswcampaign.ai');
+    assert.ok(authorizedDummy.body.token);
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+
+    if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = prevVercelEnv;
+
+    if (prevEnableDummy === undefined) delete process.env.ENABLE_DUMMY_LOGIN;
+    else process.env.ENABLE_DUMMY_LOGIN = prevEnableDummy;
+
+    if (prevDummySecret === undefined) delete process.env.DUMMY_LOGIN_SECRET;
+    else process.env.DUMMY_LOGIN_SECRET = prevDummySecret;
+  }
+});
+

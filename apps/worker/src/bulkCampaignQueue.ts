@@ -1,5 +1,4 @@
-import { Queue, Worker, type Job } from 'bullmq';
-import IORedis from 'ioredis';
+import type { Job, Queue, Worker } from 'bullmq';
 import type { Server as SocketIOServer } from 'socket.io';
 import { decryptCredential } from '../../../server/crypto';
 import { getDb, saveDb, uid } from '../../../server/store';
@@ -78,6 +77,11 @@ async function initBullMqIfConfigured(): Promise<boolean> {
   }
 
   try {
+    const [{ Queue, Worker }, { default: IORedis }] = await Promise.all([
+      import('bullmq'),
+      import('ioredis'),
+    ]);
+
     const connection = new IORedis(redisUrl, {
       maxRetriesPerRequest: null,
       connectTimeout: 2500,

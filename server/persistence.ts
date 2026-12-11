@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import IORedis from 'ioredis';
+import type IORedis from 'ioredis';
 
 export type PersistenceMode = 'vercel-kv-rest' | 'redis-url' | 'local-file' | 'ephemeral-tmp';
 
@@ -28,11 +28,12 @@ function getKvRestConfig(): { url: string; token: string } | null {
   return null;
 }
 
-function getRedisClient(): IORedis | null {
+async function getRedisClient(): Promise<IORedis | null> {
   const redisUrl = process.env.REDIS_URL;
   if (!redisUrl || redisUnavailable) return null;
   if (!redisClient) {
-    redisClient = new IORedis(redisUrl, {
+    const { default: RedisCtor } = await import('ioredis');
+    redisClient = new RedisCtor(redisUrl, {
       maxRetriesPerRequest: 2,
       connectTimeout: 3000,
       lazyConnect: true,
@@ -84,17 +85,14 @@ export function resolveWritableDataPath(fileName: string): string {
 }
 
 export function readProjectOrTmpFile(fileName: string): string | null {
-  const candidates = [
-    path.join(os.tmpdir(), 'vsw-data', fileName),
-    path.resolve(process.cwd(), '.data', fileName),
-  ];
-  // Locally prefer project .data first
   const isServerless = Boolean(
     process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME
   );
-  const ordered = isServerless ? candidates : [...candidates].reverse();
+  const candidates = isServerless
+    ? [path.join(os.tmpdir(), 'vsw-data', fileName)]
+    : [path.resolve(process.cwd(), '.data', fileName), path.join(os.tmpdir(), 'vsw-data', fileName)];
 
-  for (const candidate of ordered) {
+  for (const candidate of candidates) {
     try {
       if (fs.existsSync(candidate)) {
         return fs.readFileSync(candidate, 'utf8');
@@ -176,7 +174,7 @@ export async function ensureStoresHydrated(): Promise<void> {
           await kvRestSet(store.key, initial);
         }
       } else if (status.mode === 'redis-url') {
-        const client = getRedisClient();
+        const client = await getRedisClient();
         if (client) {
           if (client.status === 'wait') {
             await client.connect();
@@ -223,7 +221,7 @@ export async function flushPersistentStores(): Promise<void> {
       if (status.mode === 'vercel-kv-rest') {
         await kvRestSet(store.key, raw);
       } else if (status.mode === 'redis-url') {
-        const client = getRedisClient();
+        const client = await getRedisClient();
         if (client) {
           if (client.status === 'wait') {
             await client.connect();

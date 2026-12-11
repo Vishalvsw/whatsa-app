@@ -1288,7 +1288,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     });
   });
 
-  app.use('/api/v1', centralizedErrorHandler);
+  app.use('/api', centralizedErrorHandler);
 
   return app;
 }

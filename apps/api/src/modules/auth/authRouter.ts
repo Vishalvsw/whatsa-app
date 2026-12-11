@@ -10,7 +10,7 @@ import {
   VerifyEmailSchema,
 } from '../../../../../packages/validation/index.ts';
 import { envConfig } from '../../config/env.ts';
-import { verifyFirebaseIdToken } from '../../lib/firebaseAdmin.ts';
+import { FirebaseAdminRuntimeError, verifyFirebaseIdToken } from '../../lib/firebaseAdmin.ts';
 import {
   clearSessionCookie,
   createRateLimiter,
@@ -67,12 +67,57 @@ function issueSessionForUser(req: AuthenticatedRequest, res: ResponseLike, userI
 
 type ResponseLike = import('express').Response;
 
+function isProductionEnv(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
+}
+
+function isDummyLoginEnabled(): boolean {
+  if (!isProductionEnv()) return true;
+  return (
+    process.env.ENABLE_DUMMY_LOGIN === 'true' &&
+    (process.env.DUMMY_LOGIN_SECRET || '').trim().length >= 12
+  );
+}
+
+function isDummySecretRequired(): boolean {
+  if (isProductionEnv()) return true;
+  return Boolean((process.env.DUMMY_LOGIN_SECRET || '').trim());
+}
+
+function extractDummySecret(req: AuthenticatedRequest): string | undefined {
+  const headerSecret = req.headers['x-dummy-auth-secret'];
+  if (typeof headerSecret === 'string' && headerSecret.trim()) {
+    return headerSecret.trim();
+  }
+  const body = req.body as { passcode?: unknown; accessSecret?: unknown } | undefined;
+  if (typeof body?.passcode === 'string' && body.passcode.trim()) {
+    return body.passcode.trim();
+  }
+  if (typeof body?.accessSecret === 'string' && body.accessSecret.trim()) {
+    return body.accessSecret.trim();
+  }
+  return undefined;
+}
+
+function verifyDummyLoginSecret(providedSecret: string | undefined): boolean {
+  const expected = (process.env.DUMMY_LOGIN_SECRET || '').trim();
+  if (!expected) {
+    return !isProductionEnv();
+  }
+  if (!providedSecret) return false;
+  const expectedDigest = crypto.createHash('sha256').update(expected).digest();
+  const providedDigest = crypto.createHash('sha256').update(providedSecret).digest();
+  return crypto.timingSafeEqual(expectedDigest, providedDigest);
+}
+
 authRouter.get('/bootstrap-status', (_req, res) => {
   const db = getTenantDb();
   const showcaseWs = db.workspaces.find((w) => w.id === 'ws_vsw_retail_hub') || db.workspaces[0];
   res.json({
     hasUsers: db.users.length > 0,
     showcaseWorkspaceName: showcaseWs?.name || 'VSW Retail Hub',
+    dummyLoginEnabled: isDummyLoginEnabled(),
+    dummyLoginRequiresSecret: isDummySecretRequired(),
   });
 });
 
@@ -413,6 +458,24 @@ function ensureDummyUser(personaKey: 'owner' | 'manager' | 'agent') {
 }
 
 authRouter.post('/dummy-login', authRateLimiter, (req: AuthenticatedRequest, res) => {
+  if (!isDummyLoginEnabled()) {
+    res.status(403).json({
+      error:
+        'Dummy login is disabled in production. Sign in with a real workspace email and password.',
+      code: 'DUMMY_LOGIN_DISABLED',
+    });
+    return;
+  }
+
+  const providedSecret = extractDummySecret(req);
+  if (isDummySecretRequired() && !verifyDummyLoginSecret(providedSecret)) {
+    res.status(403).json({
+      error: 'A valid demo authorization passcode is required to use dummy login.',
+      code: 'DUMMY_LOGIN_UNAUTHORIZED',
+    });
+    return;
+  }
+
   const rawPersona = (req.body as { persona?: unknown })?.persona;
   const personaKey: 'owner' | 'manager' | 'agent' =
     rawPersona === 'manager' || rawPersona === 'agent' ? rawPersona : 'owner';
@@ -453,14 +516,20 @@ authRouter.post('/login', authRateLimiter, (req: AuthenticatedRequest, res) => {
 
   const db = getTenantDb();
   const normalizedEmail = parsed.data.email.toLowerCase();
-  const matchedPersonaEntry = (
-    Object.entries(DUMMY_PERSONAS) as Array<
-      ['owner' | 'manager' | 'agent', (typeof DUMMY_PERSONAS)['owner']]
-    >
-  ).find(([, p]) => p.email === normalizedEmail && p.password === parsed.data.password);
+  const allowDemoAutoProvision =
+    !isProductionEnv() ||
+    (isDummyLoginEnabled() && verifyDummyLoginSecret(extractDummySecret(req)));
 
-  if (matchedPersonaEntry) {
-    ensureDummyUser(matchedPersonaEntry[0]);
+  if (allowDemoAutoProvision) {
+    const matchedPersonaEntry = (
+      Object.entries(DUMMY_PERSONAS) as Array<
+        ['owner' | 'manager' | 'agent', (typeof DUMMY_PERSONAS)['owner']]
+      >
+    ).find(([, p]) => p.email === normalizedEmail && p.password === parsed.data.password);
+
+    if (matchedPersonaEntry) {
+      ensureDummyUser(matchedPersonaEntry[0]);
+    }
   }
 
   const user = db.users.find((u) => u.email.toLowerCase() === normalizedEmail);
@@ -518,7 +587,15 @@ authRouter.post('/google', authRateLimiter, async (req: AuthenticatedRequest, re
   let verified;
   try {
     verified = await verifyFirebaseIdToken(idToken);
-  } catch {
+  } catch (err) {
+    if (err instanceof FirebaseAdminRuntimeError) {
+      console.error('[VSW Auth] Firebase Admin initialization error:', err.message);
+      res.status(500).json({
+        error: 'Google authentication verification service is temporarily unavailable.',
+        code: 'FIREBASE_ADMIN_INIT_ERROR',
+      });
+      return;
+    }
     res.status(401).json({
       error: 'Invalid or expired Firebase authentication token.',
       code: 'INVALID_FIREBASE_TOKEN',

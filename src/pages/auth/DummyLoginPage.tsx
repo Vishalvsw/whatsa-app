@@ -1,8 +1,21 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, ArrowRight, Check, Copy, Loader2, MessageSquare } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Copy,
+  KeyRound,
+  Loader2,
+  MessageSquare,
+  ShieldAlert,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { apiFetch } from '../../lib/api';
 import { useAuth, type DummyPersona } from '../../contexts/AuthContext';
 
 interface DummyAccountOption {
@@ -12,6 +25,13 @@ interface DummyAccountOption {
   email: string;
   password: string;
   scopeSummary: string;
+}
+
+interface BootstrapStatusResponse {
+  hasUsers: boolean;
+  showcaseWorkspaceName: string;
+  dummyLoginEnabled?: boolean;
+  dummyLoginRequiresSecret?: boolean;
 }
 
 const DUMMY_ACCOUNTS: DummyAccountOption[] = [
@@ -47,12 +67,39 @@ export function DummyLoginPage() {
   const [loadingPersona, setLoadingPersona] = useState<DummyPersona | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [dummyEnabled, setDummyEnabled] = useState(true);
+  const [requiresPasscode, setRequiresPasscode] = useState(false);
+  const [passcode, setPasscode] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    apiFetch<BootstrapStatusResponse>('/api/v1/auth/bootstrap-status')
+      .then((status) => {
+        if (!active) return;
+        setDummyEnabled(status.dummyLoginEnabled !== false);
+        setRequiresPasscode(Boolean(status.dummyLoginRequiresSecret));
+      })
+      .catch(() => {
+        // Keep page usable if status probe fails; server enforces policy on POST
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleDummySignIn(persona: DummyPersona) {
+    if (!dummyEnabled) return;
+    if (requiresPasscode && !passcode.trim()) {
+      const msg = 'Enter the demo authorization passcode configured on the server.';
+      setErrorMsg(msg);
+      toast.error(msg);
+      return;
+    }
+
     setLoadingPersona(persona);
     setErrorMsg(null);
     try {
-      await loginDummy(persona);
+      await loginDummy(persona, passcode);
       toast.success('Signed in with dummy demo account');
       navigate('/app/overview');
     } catch (err) {
@@ -120,6 +167,49 @@ export function DummyLoginPage() {
           </p>
         </div>
 
+        {!dummyEnabled && (
+          <div
+            role="status"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-950"
+          >
+            <div className="flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-amber-700" />
+              <div className="space-y-1">
+                <div className="font-semibold">Dummy login is disabled in production</div>
+                <p className="text-xs text-amber-900 leading-relaxed">
+                  For security, instant demo accounts are restricted in production unless explicitly enabled and protected with a server authorization secret.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/auth/login"
+              className="min-h-[40px] px-4 py-2 inline-flex items-center justify-center rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+            >
+              Use Standard Login
+            </Link>
+          </div>
+        )}
+
+        {dummyEnabled && requiresPasscode && (
+          <div className="bg-white border border-slate-200 rounded-xl p-5 max-w-md space-y-2">
+            <Label htmlFor="dummy-passcode" className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+              <KeyRound className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Demo Authorization Passcode</span>
+            </Label>
+            <Input
+              id="dummy-passcode"
+              type="password"
+              value={passcode}
+              onChange={(e) => setPasscode(e.target.value)}
+              placeholder="Enter server-configured demo passcode"
+              className="h-11 sm:h-10 rounded-lg border-slate-200 focus-visible:border-emerald-700 focus-visible:ring-emerald-700/20"
+            />
+            <p className="text-xs text-slate-500">
+              Required in production to authorize demo workspace access.
+            </p>
+          </div>
+        )}
+
         {errorMsg && (
           <div
             role="alert"
@@ -164,7 +254,7 @@ export function DummyLoginPage() {
                 <div className="space-y-2">
                   <Button
                     type="button"
-                    disabled={loadingPersona !== null}
+                    disabled={!dummyEnabled || loadingPersona !== null}
                     onClick={() => handleDummySignIn(account.persona)}
                     className="w-full min-h-[44px] sm:min-h-[40px] bg-emerald-700 hover:bg-emerald-800 text-white font-semibold rounded-lg"
                   >
