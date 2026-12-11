@@ -13,7 +13,6 @@ import {
   FileText,
   LayoutGrid,
   ListChecks,
-  LogOut,
   Menu,
   MoreHorizontal,
   Plug,
@@ -73,7 +72,7 @@ const NAV_ITEMS: NavItem[] = [
   },
   {
     to: '/app/settings/workspace?tab=team',
-    label: 'Client Logins',
+    label: 'Team & Roles',
     icon: Users,
     section: 'account',
     matchFn: (pathname, search) =>
@@ -97,7 +96,7 @@ function getInitials(name: string): string {
 }
 
 export function DashboardLayout() {
-  const { user, workspaces, activeWorkspace, switchWorkspace, logout } = useAuth();
+  const { user, workspaces, activeWorkspace, switchWorkspace } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -110,13 +109,12 @@ export function DashboardLayout() {
 
   const overviewQuery = useQuery({
     queryKey: ['overview-metrics'],
-    enabled: Boolean(user),
     queryFn: () => apiFetch<OverviewMetrics>('/api/v1/overview'),
   });
 
   const notificationsQuery = useQuery({
     queryKey: ['workspace-notifications', wsId],
-    enabled: Boolean(wsId && user),
+    enabled: Boolean(wsId),
     queryFn: () =>
       apiFetch<{ items: AppNotification[]; unreadCount: number }>(
         `/api/v1/workspaces/${wsId}/notifications`
@@ -366,20 +364,6 @@ export function DashboardLayout() {
                   </div>
                   <div className="flex items-center gap-2">
                     <PWAInstallButton />
-                    {user && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setMobileMenuOpen(false);
-                          await logout();
-                          navigate('/auth/login');
-                        }}
-                        className="flex-1 min-h-[44px] px-3 inline-flex items-center justify-center gap-2 rounded-lg bg-white/8 hover:bg-red-500/20 text-xs font-medium text-red-300 transition-colors touch-manipulation"
-                      >
-                        <LogOut className="w-4 h-4" />
-                        <span>Sign out</span>
-                      </button>
-                    )}
                   </div>
                 </div>
               </SheetContent>
@@ -542,14 +526,14 @@ export function DashboardLayout() {
                       className="text-xs cursor-pointer min-h-[44px] md:min-h-[36px] py-2"
                     >
                       <UserIcon className="w-4 h-4 mr-2" />
-                      Profile &amp; Security
+                      Workspace Profile
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={() => navigate('/app/settings/workspace?tab=team')}
                       className="text-xs cursor-pointer min-h-[44px] md:min-h-[36px] py-2"
                     >
                       <Users className="w-4 h-4 mr-2 text-emerald-700" />
-                      Client Demo Logins
+                      Team &amp; Permissions
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={() => navigate('/onboarding')}
@@ -558,30 +542,10 @@ export function DashboardLayout() {
                       <Plus className="w-4 h-4 mr-2" />
                       New Workspace
                     </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={async () => {
-                        await logout();
-                        navigate('/auth/login');
-                      }}
-                      className="text-xs text-red-600 cursor-pointer min-h-[44px] md:min-h-[36px] py-2"
-                    >
-                      <LogOut className="w-4 h-4 mr-2" />
-                      Sign out
-                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </>
-            ) : (
-              <div className="flex items-center gap-2">
-                <Link
-                  to="/auth/login"
-                  className="min-h-[44px] md:min-h-[36px] px-3 inline-flex items-center text-xs font-medium text-slate-700 hover:text-slate-900"
-                >
-                  Sign in
-                </Link>
-              </div>
-            )}
+            ) : null}
           </div>
         </header>
 

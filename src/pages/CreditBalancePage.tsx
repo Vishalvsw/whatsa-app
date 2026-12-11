@@ -71,7 +71,7 @@ export function CreditBalancePage() {
 
   const creditsQuery = useQuery({
     queryKey: ['billing-credits', wsId],
-    enabled: Boolean(wsId && user),
+    enabled: Boolean(wsId),
     queryFn: () => apiFetch<BillingCreditsResponse>('/api/v1/billing/credits'),
   });
 
@@ -233,7 +233,7 @@ export function CreditBalancePage() {
           </div>
           <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            <span>Authenticated Ledger</span>
+            <span>Workspace Ledger</span>
           </div>
         </div>
 

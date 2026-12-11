@@ -23,6 +23,7 @@ import {
 } from '../../middleware/security.ts';
 import {
   addNotification,
+  ensureOpenWorkspaceContext,
   getTenantDb,
   hashPassword,
   hashToken,
@@ -707,7 +708,16 @@ authRouter.post('/google', authRateLimiter, async (req: AuthenticatedRequest, re
 authRouter.get('/me', (req: AuthenticatedRequest, res) => {
   const resolved = resolveOptionalSession(req);
   if (!resolved) {
-    res.status(401).json({ error: 'Not authenticated' });
+    const requestedWsId =
+      typeof req.headers['x-workspace-id'] === 'string' ? req.headers['x-workspace-id'] : null;
+    const openCtx = ensureOpenWorkspaceContext(requestedWsId);
+    res.json({
+      user: sanitizePublicUser(openCtx.user),
+      csrfToken: 'open-workspace',
+      sessionId: 'ses_open_workspace',
+      activeWorkspaceId: openCtx.activeWorkspaceId,
+      workspaces: openCtx.workspaces,
+    });
     return;
   }
   const workspaces = listUserWorkspaces(resolved.user.id);

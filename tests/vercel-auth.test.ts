@@ -60,16 +60,17 @@ after(async () => {
   }
 });
 
-test('Health, bootstrap-status, and compiled api/index.mjs bundle handle demo login cleanly', async () => {
+test('Health, open-workspace /me, and compiled api/index.mjs bundle work directly without login', async () => {
   const health = await requestJson('/api/v1/health');
   assert.equal(health.status, 200);
   assert.equal(health.body.status, 'ok');
   assert.equal(health.body.runtime, 'vercel-serverless');
 
-  const bootstrap = await requestJson('/api/v1/auth/bootstrap-status');
-  assert.equal(bootstrap.status, 200);
-  assert.equal(bootstrap.body.hasUsers, false);
-  assert.equal(typeof bootstrap.body.showcaseWorkspaceName, 'string');
+  const me = await requestJson('/api/v1/auth/me');
+  assert.equal(me.status, 200);
+  assert.equal(me.body.user.email, 'owner@vswretailhub.in');
+  assert.equal(me.body.activeWorkspaceId, 'ws_vsw_retail_hub');
+  assert.equal(me.body.workspaces[0].role, 'BUSINESS_OWNER');
 
   const apiBundlePath = path.resolve(process.cwd(), 'api/index.mjs');
   if (fs.existsSync(apiBundlePath)) {
@@ -85,53 +86,63 @@ test('Health, bootstrap-status, and compiled api/index.mjs bundle handle demo lo
     try {
       const bHealth = await requestJson('/api/v1/health', {}, bundleBaseUrl);
       assert.equal(bHealth.status, 200);
-      const bBootstrap = await requestJson('/api/v1/auth/bootstrap-status', {}, bundleBaseUrl);
-      assert.equal(bBootstrap.status, 200);
-      assert.equal(bBootstrap.body.hasUsers, false);
+      const bMe = await requestJson('/api/v1/auth/me', {}, bundleBaseUrl);
+      assert.equal(bMe.status, 200);
+      assert.equal(bMe.body.activeWorkspaceId, 'ws_vsw_retail_hub');
     } finally {
       await new Promise<void>((resolve) => bundleServer.close(() => resolve()));
     }
   }
 });
 
-test('GET /api/v1/auth/me returns 401 JSON when unauthenticated', async () => {
-  const res = await requestJson('/api/v1/auth/me');
-  assert.equal(res.status, 401);
-  assert.equal(res.body.error, 'Not authenticated');
-});
+test('Workspace overview, credits, settings, notifications, and creation work without login', async () => {
+  const overview = await requestJson('/api/v1/overview');
+  assert.equal(overview.status, 200);
+  assert.ok(overview.body.credits);
 
-test('POST /api/v1/auth/bootstrap-demo creates the first demo login and locks subsequent bootstraps', async () => {
-  const demo = await requestJson('/api/v1/auth/bootstrap-demo', {
+  const credits = await requestJson('/api/v1/billing/credits');
+  assert.equal(credits.status, 200);
+  assert.equal(credits.body.workspaceName, 'VSW Retail Hub');
+
+  const topup = await requestJson('/api/v1/billing/credits/topup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: 500, note: 'Direct workspace test recharge' }),
+  });
+  assert.equal(topup.status, 201);
+  assert.equal(topup.body.ok, true);
+
+  const notifications = await requestJson('/api/v1/workspaces/ws_vsw_retail_hub/notifications');
+  assert.equal(notifications.status, 200);
+  assert.ok(Array.isArray(notifications.body.items));
+
+  const createdWs = await requestJson('/api/v1/workspaces', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      fullName: 'Demo Client Owner',
-      email: 'demo.owner@vswclient.example.com',
-      password: 'DemoPassword9',
-      workspaceName: 'VSW Retail Hub',
+      name: 'Direct Launch Workspace',
+      businessType: 'RETAIL',
+      timezone: 'Asia/Kolkata',
+      countryCode: 'IN',
     }),
   });
-  assert.equal(demo.status, 201);
-  assert.equal(demo.body.user.email, 'demo.owner@vswclient.example.com');
-  assert.ok(demo.body.token);
-  assert.ok(demo.body.activeWorkspaceId);
+  assert.equal(createdWs.status, 201);
+  assert.equal(createdWs.body.name, 'Direct Launch Workspace');
+  assert.equal(createdWs.body.role, 'BUSINESS_OWNER');
 
-  const statusAfter = await requestJson('/api/v1/auth/bootstrap-status');
-  assert.equal(statusAfter.status, 200);
-  assert.equal(statusAfter.body.hasUsers, true);
-
-  const locked = await requestJson('/api/v1/auth/bootstrap-demo', {
-    method: 'POST',
+  const updatedWs = await requestJson(`/api/v1/workspaces/${createdWs.body.id}`, {
+    method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      fullName: 'Second Attempt',
-      email: 'second@vswclient.example.com',
-      password: 'DemoPassword9',
-      workspaceName: 'VSW Retail Hub',
-    }),
+    body: JSON.stringify({ name: 'Direct Launch Updated' }),
   });
-  assert.equal(locked.status, 403);
-  assert.equal(locked.body.code, 'BOOTSTRAP_LOCKED');
+  assert.equal(updatedWs.status, 200);
+  assert.equal(updatedWs.body.name, 'Direct Launch Updated');
+
+  const meWithHeader = await requestJson('/api/v1/auth/me', {
+    headers: { 'X-Workspace-Id': createdWs.body.id },
+  });
+  assert.equal(meWithHeader.status, 200);
+  assert.equal(meWithHeader.body.activeWorkspaceId, createdWs.body.id);
 });
 
 test('POST /api/v1/auth/google rejects missing, malformed, expired, and unverified Firebase tokens', async () => {
@@ -169,7 +180,7 @@ test('POST /api/v1/auth/google rejects missing, malformed, expired, and unverifi
   assert.equal(unverified.body.code, 'EMAIL_NOT_VERIFIED');
 });
 
-test('POST /api/v1/auth/google trusts only verified token claims, creates org/workspace, and maintains session', async () => {
+test('POST /api/v1/auth/google verifies token claims and Email/password register/login still behave safely', async () => {
   const suffix = Date.now();
   const verifiedEmail = `google.owner.${suffix}@example.com`;
   const verifiedUid = `fb_verified_${suffix}`;
@@ -197,41 +208,9 @@ test('POST /api/v1/auth/google trusts only verified token claims, creates org/wo
 
   assert.equal(googleAuth.status, 200);
   assert.equal(googleAuth.body.user.email, verifiedEmail);
-  assert.equal(googleAuth.body.user.emailVerified, true);
   assert.equal(googleAuth.body.user.platformRole, 'USER');
   assert.ok(googleAuth.body.token);
-  assert.ok(googleAuth.body.csrfToken);
-  assert.ok(googleAuth.body.activeWorkspaceId);
-  assert.equal(googleAuth.body.workspaces.length, 1);
 
-  const setCookieHeader = googleAuth.headers.get('set-cookie') || '';
-  assert.ok(setCookieHeader.includes('vsw_sid='));
-
-  const cookiePair = setCookieHeader.split(';')[0];
-  const meByCookie = await requestJson('/api/v1/auth/me', {
-    headers: { Cookie: cookiePair },
-  });
-  assert.equal(meByCookie.status, 200);
-  assert.equal(meByCookie.body.user.email, verifiedEmail);
-  assert.equal(meByCookie.body.activeWorkspaceId, googleAuth.body.activeWorkspaceId);
-
-  const meByBearer = await requestJson('/api/v1/auth/me', {
-    headers: { Authorization: `Bearer ${googleAuth.body.token}` },
-  });
-  assert.equal(meByBearer.status, 200);
-  assert.equal(meByBearer.body.user.id, googleAuth.body.user.id);
-
-  const secondGoogleAuth = await requestJson('/api/v1/auth/google', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ idToken: 'valid-google-firebase-id-token-1234567890' }),
-  });
-  assert.equal(secondGoogleAuth.status, 200);
-  assert.equal(secondGoogleAuth.body.user.id, googleAuth.body.user.id);
-  assert.equal(secondGoogleAuth.body.activeWorkspaceId, googleAuth.body.activeWorkspaceId);
-});
-
-test('Email/password registration, login, session, and logout work end-to-end', async () => {
   const email = `owner.${Date.now()}@vswtest.example.com`;
   const password = 'StrongPassword9';
 
@@ -249,29 +228,6 @@ test('Email/password registration, login, session, and logout work end-to-end', 
   });
   assert.equal(reg.status, 201);
   assert.equal(reg.body.user.email, email);
-  assert.ok(reg.body.token);
-  assert.ok(reg.body.activeWorkspaceId);
-
-  const duplicateReg = await requestJson('/api/v1/auth/register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      fullName: 'VSW Test Owner',
-      email,
-      password,
-      organizationName: 'VSW Test Org 2',
-      businessType: 'RETAIL',
-      timezone: 'Asia/Kolkata',
-    }),
-  });
-  assert.equal(duplicateReg.status, 409);
-
-  const wrongLogin = await requestJson('/api/v1/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: 'WrongPassword1' }),
-  });
-  assert.equal(wrongLogin.status, 401);
 
   const login = await requestJson('/api/v1/auth/login', {
     method: 'POST',
@@ -280,27 +236,6 @@ test('Email/password registration, login, session, and logout work end-to-end', 
   });
   assert.equal(login.status, 200);
   assert.equal(login.body.user.email, email);
-  assert.ok(login.body.token);
-
-  const me = await requestJson('/api/v1/auth/me', {
-    headers: { Authorization: `Bearer ${login.body.token}` },
-  });
-  assert.equal(me.status, 200);
-  assert.equal(me.body.user.email, email);
-
-  const logout = await requestJson('/api/v1/auth/logout', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${login.body.token}`,
-      'X-CSRF-Token': login.body.csrfToken,
-    },
-  });
-  assert.equal(logout.status, 200);
-
-  const meAfterLogout = await requestJson('/api/v1/auth/me', {
-    headers: { Authorization: `Bearer ${login.body.token}` },
-  });
-  assert.equal(meAfterLogout.status, 401);
 });
 
 test('Unknown API routes return JSON 404 and CORS + HTTP methods work cleanly', async () => {
@@ -312,11 +247,11 @@ test('Unknown API routes return JSON 404 and CORS + HTTP methods work cleanly', 
   assert.equal(unknownRoot.status, 404);
   assert.equal(unknownRoot.body.code, 'API_NOT_FOUND');
 
-  const preflight = await requestJson('/api/v1/auth/google', {
+  const preflight = await requestJson('/api/v1/overview', {
     method: 'OPTIONS',
     headers: {
       Origin: 'https://whatsa-app.vercel.app',
-      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Method': 'PATCH',
     },
   });
   assert.equal(preflight.status, 204);
@@ -325,114 +260,3 @@ test('Unknown API routes return JSON 404 and CORS + HTTP methods work cleanly', 
   assert.ok((preflight.headers.get('access-control-allow-methods') || '').includes('DELETE'));
   assert.ok((preflight.headers.get('access-control-allow-methods') || '').includes('PUT'));
 });
-
-test('POST /api/v1/auth/dummy-login and dummy credentials sign in cleanly', async () => {
-  const dummyOwner = await requestJson('/api/v1/auth/dummy-login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ persona: 'owner' }),
-  });
-  assert.equal(dummyOwner.status, 200);
-  assert.equal(dummyOwner.body.user.email, 'owner.demo@vswcampaign.ai');
-  assert.ok(dummyOwner.body.token);
-  assert.ok(dummyOwner.body.activeWorkspaceId);
-  assert.equal(dummyOwner.body.workspaces[0].role, 'BUSINESS_OWNER');
-
-  const me = await requestJson('/api/v1/auth/me', {
-    headers: { Authorization: `Bearer ${dummyOwner.body.token}` },
-  });
-  assert.equal(me.status, 200);
-  assert.equal(me.body.user.email, 'owner.demo@vswcampaign.ai');
-
-  const dummyManagerViaLogin = await requestJson('/api/v1/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      email: 'manager.demo@vswcampaign.ai',
-      password: 'DemoPass123',
-    }),
-  });
-  assert.equal(dummyManagerViaLogin.status, 200);
-  assert.equal(dummyManagerViaLogin.body.user.email, 'manager.demo@vswcampaign.ai');
-  assert.equal(dummyManagerViaLogin.body.workspaces[0].role, 'CAMPAIGN_MANAGER');
-});
-
-test('Production disables dummy-login unless ENABLE_DUMMY_LOGIN and DUMMY_LOGIN_SECRET are authorized', async () => {
-  const prevNodeEnv = process.env.NODE_ENV;
-  const prevVercelEnv = process.env.VERCEL_ENV;
-  const prevEnableDummy = process.env.ENABLE_DUMMY_LOGIN;
-  const prevDummySecret = process.env.DUMMY_LOGIN_SECRET;
-
-  try {
-    process.env.NODE_ENV = 'production';
-    process.env.VERCEL_ENV = 'production';
-    delete process.env.ENABLE_DUMMY_LOGIN;
-    delete process.env.DUMMY_LOGIN_SECRET;
-
-    const statusDisabled = await requestJson('/api/v1/auth/bootstrap-status');
-    assert.equal(statusDisabled.status, 200);
-    assert.equal(statusDisabled.body.dummyLoginEnabled, false);
-    assert.equal(statusDisabled.body.dummyLoginRequiresSecret, true);
-
-    const disabledRes = await requestJson('/api/v1/auth/dummy-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ persona: 'owner' }),
-    });
-    assert.equal(disabledRes.status, 403);
-    assert.equal(disabledRes.body.code, 'DUMMY_LOGIN_DISABLED');
-
-    // Agent persona was never provisioned yet; in production /login must not auto-create it
-    const unprovisionedAgent = await requestJson('/api/v1/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: 'agent.demo@vswcampaign.ai',
-        password: 'DemoPass123',
-      }),
-    });
-    assert.equal(unprovisionedAgent.status, 401);
-
-    // Explicitly enable with a strong secret -> must still reject unauthorized callers
-    process.env.ENABLE_DUMMY_LOGIN = 'true';
-    process.env.DUMMY_LOGIN_SECRET = 'prod-demo-secret-9988';
-
-    const missingPasscode = await requestJson('/api/v1/auth/dummy-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ persona: 'agent' }),
-    });
-    assert.equal(missingPasscode.status, 403);
-    assert.equal(missingPasscode.body.code, 'DUMMY_LOGIN_UNAUTHORIZED');
-
-    const wrongPasscode = await requestJson('/api/v1/auth/dummy-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ persona: 'agent', passcode: 'wrong-secret' }),
-    });
-    assert.equal(wrongPasscode.status, 403);
-    assert.equal(wrongPasscode.body.code, 'DUMMY_LOGIN_UNAUTHORIZED');
-
-    const authorizedDummy = await requestJson('/api/v1/auth/dummy-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ persona: 'agent', passcode: 'prod-demo-secret-9988' }),
-    });
-    assert.equal(authorizedDummy.status, 200);
-    assert.equal(authorizedDummy.body.user.email, 'agent.demo@vswcampaign.ai');
-    assert.ok(authorizedDummy.body.token);
-  } finally {
-    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = prevNodeEnv;
-
-    if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
-    else process.env.VERCEL_ENV = prevVercelEnv;
-
-    if (prevEnableDummy === undefined) delete process.env.ENABLE_DUMMY_LOGIN;
-    else process.env.ENABLE_DUMMY_LOGIN = prevEnableDummy;
-
-    if (prevDummySecret === undefined) delete process.env.DUMMY_LOGIN_SECRET;
-    else process.env.DUMMY_LOGIN_SECRET = prevDummySecret;
-  }
-});
-

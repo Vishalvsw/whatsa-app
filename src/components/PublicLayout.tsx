@@ -1,5 +1,4 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
 import type { PublicPage } from '../types';
 import { PWAInstallButton } from './pwa/PWAInstallButton';
 
@@ -60,12 +59,6 @@ export function PublicLayout({
             <div className="hidden sm:inline-flex">
               <PWAInstallButton />
             </div>
-            <Link
-              to="/auth/login"
-              className="hidden sm:inline-flex min-h-[40px] items-center px-3 py-2 text-xs font-medium text-slate-700 hover:text-slate-900 whitespace-nowrap"
-            >
-              Sign in
-            </Link>
             <button
               type="button"
               onClick={onOpenWorkspace}

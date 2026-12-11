@@ -4,6 +4,7 @@ import type { Permission, UserRole } from '../../../../packages/types/index.ts';
 import { hasPermission } from '../../../../packages/shared/index.ts';
 import { envConfig } from '../config/env.ts';
 import {
+  ensureOpenWorkspaceContext,
   getTenantDb,
   hashToken,
   saveTenantDb,
@@ -181,7 +182,27 @@ export function resolveOptionalSession(req: AuthenticatedRequest): {
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const resolved = resolveOptionalSession(req);
   if (!resolved) {
-    res.status(401).json({ error: 'Authentication required', code: 'UNAUTHORIZED' });
+    const requestedWsId =
+      req.params.workspaceId ||
+      (typeof req.headers['x-workspace-id'] === 'string' ? req.headers['x-workspace-id'] : null);
+    const openCtx = ensureOpenWorkspaceContext(requestedWsId);
+    const nowIso = new Date().toISOString();
+    req.authUser = openCtx.user;
+    req.authSession = {
+      id: 'ses_open_workspace',
+      tokenHash: 'open-workspace',
+      csrfToken: 'open-workspace',
+      userId: openCtx.user.id,
+      activeWorkspaceId: openCtx.activeWorkspaceId,
+      deviceLabel: parseDeviceLabel(req.headers['user-agent']),
+      ipAddress: getClientIp(req),
+      userAgent: String(req.headers['user-agent'] || 'Web Client').slice(0, 180),
+      createdAt: nowIso,
+      lastSeenAt: nowIso,
+      expiresAt: new Date(Date.now() + envConfig.sessionTtlMs).toISOString(),
+      revokedAt: null,
+    };
+    next();
     return;
   }
 

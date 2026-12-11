@@ -251,3 +251,118 @@ export function listUserWorkspaces(userId: string) {
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
 }
+
+export function ensureOpenWorkspaceContext(preferredWorkspaceId?: string | null) {
+  const db = getTenantDb();
+  const now = new Date().toISOString();
+  let changed = false;
+
+  let org = db.organizations.find((o) => o.id === 'org_vsw_default') || db.organizations[0];
+  if (!org) {
+    org = {
+      id: 'org_vsw_default',
+      name: 'VSW Data Solutions Demo Org',
+      slug: 'vsw-data-solutions',
+      ownerUserId: 'usr_vsw_owner',
+      planTier: 'GROWTH',
+      status: 'ACTIVE',
+      createdAt: now,
+    };
+    db.organizations.unshift(org);
+    changed = true;
+  }
+
+  let ws = db.workspaces.find((w) => w.id === 'ws_vsw_retail_hub') || db.workspaces[0];
+  if (!ws) {
+    ws = {
+      id: 'ws_vsw_retail_hub',
+      organizationId: org.id,
+      name: 'VSW Retail Hub',
+      businessType: 'RETAIL',
+      timezone: 'Asia/Kolkata',
+      countryCode: 'IN',
+      website: 'https://vswdatasolutions.example.com',
+      supportPhone: '+91 80 4123 9000',
+      isDemo: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.workspaces.unshift(ws);
+    changed = true;
+  }
+
+  let user =
+    db.users.find((u) => u.id === 'usr_vsw_owner') ||
+    db.users.find((u) => u.email.toLowerCase() === 'owner@vswretailhub.in');
+
+  if (!user) {
+    user = {
+      id: 'usr_vsw_owner',
+      email: 'owner@vswretailhub.in',
+      fullName: 'Rahul Sharma',
+      passwordHash: null,
+      emailVerified: true,
+      authProvider: 'PASSWORD',
+      firebaseUid: null,
+      timezone: ws.timezone || 'Asia/Kolkata',
+      platformRole: 'USER',
+      createdAt: now,
+    };
+    db.users.unshift(user);
+    changed = true;
+  }
+
+  const hasDefaultMembership = db.memberships.some(
+    (m) => m.userId === user!.id && m.workspaceId === ws!.id && m.status === 'ACTIVE'
+  );
+  if (!hasDefaultMembership) {
+    db.memberships.unshift({
+      id: makeId('mem'),
+      workspaceId: ws.id,
+      organizationId: ws.organizationId || org.id,
+      userId: user.id,
+      role: 'BUSINESS_OWNER',
+      status: 'ACTIVE',
+      createdAt: now,
+    });
+    changed = true;
+  }
+
+  if (preferredWorkspaceId && preferredWorkspaceId !== ws.id) {
+    const requestedWs = db.workspaces.find((w) => w.id === preferredWorkspaceId);
+    if (requestedWs) {
+      const hasRequestedMembership = db.memberships.some(
+        (m) => m.userId === user!.id && m.workspaceId === requestedWs.id && m.status === 'ACTIVE'
+      );
+      if (!hasRequestedMembership) {
+        db.memberships.unshift({
+          id: makeId('mem'),
+          workspaceId: requestedWs.id,
+          organizationId: requestedWs.organizationId || org.id,
+          userId: user.id,
+          role: 'BUSINESS_OWNER',
+          status: 'ACTIVE',
+          createdAt: now,
+        });
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    saveTenantDb();
+  }
+
+  const workspaces = listUserWorkspaces(user.id);
+  const activeWorkspaceId =
+    preferredWorkspaceId && workspaces.some((w) => w.id === preferredWorkspaceId)
+      ? preferredWorkspaceId
+      : ws.id;
+
+  return {
+    user,
+    workspaces,
+    activeWorkspaceId,
+  };
+}
+

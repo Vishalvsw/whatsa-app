@@ -527,6 +527,105 @@ function listUserWorkspaces(userId) {
     };
   }).filter((x) => x !== null);
 }
+function ensureOpenWorkspaceContext(preferredWorkspaceId) {
+  const db = getTenantDb();
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  let changed = false;
+  let org = db.organizations.find((o) => o.id === "org_vsw_default") || db.organizations[0];
+  if (!org) {
+    org = {
+      id: "org_vsw_default",
+      name: "VSW Data Solutions Demo Org",
+      slug: "vsw-data-solutions",
+      ownerUserId: "usr_vsw_owner",
+      planTier: "GROWTH",
+      status: "ACTIVE",
+      createdAt: now
+    };
+    db.organizations.unshift(org);
+    changed = true;
+  }
+  let ws = db.workspaces.find((w) => w.id === "ws_vsw_retail_hub") || db.workspaces[0];
+  if (!ws) {
+    ws = {
+      id: "ws_vsw_retail_hub",
+      organizationId: org.id,
+      name: "VSW Retail Hub",
+      businessType: "RETAIL",
+      timezone: "Asia/Kolkata",
+      countryCode: "IN",
+      website: "https://vswdatasolutions.example.com",
+      supportPhone: "+91 80 4123 9000",
+      isDemo: false,
+      createdAt: now,
+      updatedAt: now
+    };
+    db.workspaces.unshift(ws);
+    changed = true;
+  }
+  let user = db.users.find((u) => u.id === "usr_vsw_owner") || db.users.find((u) => u.email.toLowerCase() === "owner@vswretailhub.in");
+  if (!user) {
+    user = {
+      id: "usr_vsw_owner",
+      email: "owner@vswretailhub.in",
+      fullName: "Rahul Sharma",
+      passwordHash: null,
+      emailVerified: true,
+      authProvider: "PASSWORD",
+      firebaseUid: null,
+      timezone: ws.timezone || "Asia/Kolkata",
+      platformRole: "USER",
+      createdAt: now
+    };
+    db.users.unshift(user);
+    changed = true;
+  }
+  const hasDefaultMembership = db.memberships.some(
+    (m) => m.userId === user.id && m.workspaceId === ws.id && m.status === "ACTIVE"
+  );
+  if (!hasDefaultMembership) {
+    db.memberships.unshift({
+      id: makeId("mem"),
+      workspaceId: ws.id,
+      organizationId: ws.organizationId || org.id,
+      userId: user.id,
+      role: "BUSINESS_OWNER",
+      status: "ACTIVE",
+      createdAt: now
+    });
+    changed = true;
+  }
+  if (preferredWorkspaceId && preferredWorkspaceId !== ws.id) {
+    const requestedWs = db.workspaces.find((w) => w.id === preferredWorkspaceId);
+    if (requestedWs) {
+      const hasRequestedMembership = db.memberships.some(
+        (m) => m.userId === user.id && m.workspaceId === requestedWs.id && m.status === "ACTIVE"
+      );
+      if (!hasRequestedMembership) {
+        db.memberships.unshift({
+          id: makeId("mem"),
+          workspaceId: requestedWs.id,
+          organizationId: requestedWs.organizationId || org.id,
+          userId: user.id,
+          role: "BUSINESS_OWNER",
+          status: "ACTIVE",
+          createdAt: now
+        });
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    saveTenantDb();
+  }
+  const workspaces = listUserWorkspaces(user.id);
+  const activeWorkspaceId = preferredWorkspaceId && workspaces.some((w) => w.id === preferredWorkspaceId) ? preferredWorkspaceId : ws.id;
+  return {
+    user,
+    workspaces,
+    activeWorkspaceId
+  };
+}
 
 // apps/api/src/middleware/security.ts
 function getClientIp(req) {
@@ -649,7 +748,25 @@ function resolveOptionalSession(req) {
 function requireAuth(req, res, next) {
   const resolved = resolveOptionalSession(req);
   if (!resolved) {
-    res.status(401).json({ error: "Authentication required", code: "UNAUTHORIZED" });
+    const requestedWsId = req.params.workspaceId || (typeof req.headers["x-workspace-id"] === "string" ? req.headers["x-workspace-id"] : null);
+    const openCtx = ensureOpenWorkspaceContext(requestedWsId);
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    req.authUser = openCtx.user;
+    req.authSession = {
+      id: "ses_open_workspace",
+      tokenHash: "open-workspace",
+      csrfToken: "open-workspace",
+      userId: openCtx.user.id,
+      activeWorkspaceId: openCtx.activeWorkspaceId,
+      deviceLabel: parseDeviceLabel(req.headers["user-agent"]),
+      ipAddress: getClientIp(req),
+      userAgent: String(req.headers["user-agent"] || "Web Client").slice(0, 180),
+      createdAt: nowIso,
+      lastSeenAt: nowIso,
+      expiresAt: new Date(Date.now() + envConfig.sessionTtlMs).toISOString(),
+      revokedAt: null
+    };
+    next();
     return;
   }
   const mutating = req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS";
@@ -1451,7 +1568,15 @@ authRouter.post("/google", authRateLimiter, async (req, res) => {
 authRouter.get("/me", (req, res) => {
   const resolved = resolveOptionalSession(req);
   if (!resolved) {
-    res.status(401).json({ error: "Not authenticated" });
+    const requestedWsId = typeof req.headers["x-workspace-id"] === "string" ? req.headers["x-workspace-id"] : null;
+    const openCtx = ensureOpenWorkspaceContext(requestedWsId);
+    res.json({
+      user: sanitizePublicUser(openCtx.user),
+      csrfToken: "open-workspace",
+      sessionId: "ses_open_workspace",
+      activeWorkspaceId: openCtx.activeWorkspaceId,
+      workspaces: openCtx.workspaces
+    });
     return;
   }
   const workspaces = listUserWorkspaces(resolved.user.id);

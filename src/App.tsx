@@ -1,8 +1,6 @@
 import React from 'react';
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { Skeleton } from '@/components/ui/skeleton';
-import { useAuth } from './contexts/AuthContext';
 import { DashboardLayout } from './layouts/DashboardLayout';
 import { PublicLayout } from './components/PublicLayout';
 import { ProductPage } from './components/ProductPage';
@@ -17,35 +15,11 @@ import { CampaignsView } from './components/CampaignsView';
 import { BulkCampaignSenderView } from './components/BulkCampaignSenderView';
 import { AiAssistantView } from './components/AiAssistantView';
 import { WhatsAppView } from './components/WhatsAppView';
-import { LoginPage } from './pages/auth/LoginPage';
-import { DummyLoginPage } from './pages/auth/DummyLoginPage';
-import { RegisterPage } from './pages/auth/RegisterPage';
-import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
-import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
-import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { WorkspaceSettingsPage } from './pages/WorkspaceSettingsPage';
 import { CreditBalancePage } from './pages/CreditBalancePage';
 import { PhasePlaceholderPage } from './pages/PhasePlaceholderPage';
 import type { NavSection, PublicPage } from './types';
-
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, loading } = useAuth();
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-8">
-        <div className="w-full max-w-md space-y-3">
-          <Skeleton className="h-8 w-48" />
-          <Skeleton className="h-28 w-full" />
-        </div>
-      </div>
-    );
-  }
-  if (!user) {
-    return <Navigate to="/auth/login" replace />;
-  }
-  return <>{children}</>;
-}
 
 function PublicRouteShell({ page }: { page: PublicPage }) {
   const navigate = useNavigate();
@@ -108,33 +82,14 @@ export default function App() {
       <Route path="/about" element={<PublicRouteShell page="about" />} />
       <Route path="/policies" element={<PublicRouteShell page="policies" />} />
 
-      {/* Auth Routes */}
-      <Route path="/auth/login" element={<LoginPage />} />
-      <Route path="/auth/dummy-login" element={<DummyLoginPage />} />
-      <Route path="/auth/register" element={<RegisterPage />} />
-      <Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/auth/reset-password" element={<ResetPasswordPage />} />
-      <Route path="/auth/verify-email" element={<VerifyEmailPage />} />
+      {/* Legacy auth URLs redirect directly into workspace */}
+      <Route path="/auth/*" element={<Navigate to="/app/overview" replace />} />
 
-      {/* Protected Onboarding */}
-      <Route
-        path="/onboarding"
-        element={
-          <ProtectedRoute>
-            <OnboardingPage />
-          </ProtectedRoute>
-        }
-      />
+      {/* Workspace Onboarding */}
+      <Route path="/onboarding" element={<OnboardingPage />} />
 
-      {/* Protected Multi-Tenant SaaS Workspace */}
-      <Route
-        path="/app"
-        element={
-          <ProtectedRoute>
-            <DashboardLayout />
-          </ProtectedRoute>
-        }
-      >
+      {/* Multi-Tenant SaaS Workspace (Direct Access) */}
+      <Route path="/app" element={<DashboardLayout />}>
         <Route index element={<Navigate to="/app/overview" replace />} />
         <Route path="overview" element={<OverviewView onNavigate={navigateSection} />} />
         <Route path="contacts" element={<ContactsImportView onNotify={notify} />} />
