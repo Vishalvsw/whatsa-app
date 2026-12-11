@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Router } from 'express';
 import {
+  BootstrapDemoSchema,
   ForgotPasswordSchema,
   LoginSchema,
   RegisterSchema,
@@ -63,6 +64,131 @@ function issueSessionForUser(req: AuthenticatedRequest, res: ResponseLike, userI
 }
 
 type ResponseLike = import('express').Response;
+
+authRouter.get('/bootstrap-status', (_req, res) => {
+  const db = getTenantDb();
+  const showcaseWs = db.workspaces.find((w) => w.id === 'ws_vsw_retail_hub') || db.workspaces[0];
+  res.json({
+    hasUsers: db.users.length > 0,
+    showcaseWorkspaceName: showcaseWs?.name || 'VSW Retail Hub',
+  });
+});
+
+authRouter.post('/bootstrap-demo', authRateLimiter, (req: AuthenticatedRequest, res) => {
+  const db = getTenantDb();
+  if (db.users.length > 0) {
+    res.status(403).json({
+      error: 'An account already exists. Sign in as workspace owner to create additional client logins.',
+      code: 'BOOTSTRAP_LOCKED',
+    });
+    return;
+  }
+
+  const parsed = BootstrapDemoSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid setup payload' });
+    return;
+  }
+
+  const { fullName, email, password, workspaceName } = parsed.data;
+  const normalizedEmail = email.toLowerCase();
+  const now = new Date().toISOString();
+  const userId = makeId('usr');
+
+  let org = db.organizations[0];
+  if (!org) {
+    org = {
+      id: 'org_vsw_default',
+      name: 'VSW Data Solutions Demo Org',
+      slug: 'vsw-data-solutions',
+      ownerUserId: userId,
+      planTier: 'GROWTH',
+      status: 'ACTIVE',
+      createdAt: now,
+    };
+    db.organizations.unshift(org);
+  } else {
+    org.ownerUserId = userId;
+  }
+
+  let ws = db.workspaces.find((w) => w.id === 'ws_vsw_retail_hub') || db.workspaces[0];
+  if (!ws) {
+    ws = {
+      id: 'ws_vsw_retail_hub',
+      organizationId: org.id,
+      name: workspaceName || 'VSW Retail Hub',
+      businessType: 'RETAIL',
+      timezone: 'Asia/Kolkata',
+      countryCode: 'IN',
+      website: 'https://vswdatasolutions.example.com',
+      supportPhone: '+91 80 4123 9000',
+      isDemo: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.workspaces.unshift(ws);
+  } else if (workspaceName && workspaceName.trim().length >= 2) {
+    ws.name = workspaceName.trim();
+    ws.updatedAt = now;
+  }
+
+  const user = {
+    id: userId,
+    email: normalizedEmail,
+    fullName,
+    passwordHash: hashPassword(password),
+    emailVerified: true,
+    authProvider: 'PASSWORD' as const,
+    firebaseUid: null,
+    timezone: ws.timezone || 'Asia/Kolkata',
+    platformRole: (normalizedEmail === 'v1suwagaraj@gmail.com' ? 'SUPER_ADMIN' : 'USER') as
+      | 'SUPER_ADMIN'
+      | 'USER',
+    createdAt: now,
+  };
+
+  db.users.unshift(user);
+  db.memberships.unshift({
+    id: makeId('mem'),
+    workspaceId: ws.id,
+    organizationId: org.id,
+    userId,
+    role: 'BUSINESS_OWNER',
+    status: 'ACTIVE',
+    createdAt: now,
+  });
+
+  const { session, rawToken, csrfToken } = issueSessionForUser(req, res, userId, ws.id);
+
+  recordAuditLog({
+    workspaceId: ws.id,
+    actorUserId: userId,
+    actorEmail: normalizedEmail,
+    action: 'DEMO_BOOTSTRAP_CLAIMED',
+    resourceType: 'USER',
+    resourceId: userId,
+    metadata: { workspaceName: ws.name },
+    ipAddress: getClientIp(req),
+  });
+
+  addNotification({
+    workspaceId: ws.id,
+    title: 'Client demo workspace ready',
+    message: `Primary login created for ${normalizedEmail}. Create client logins anytime in Workspace & Team.`,
+    category: 'WORKSPACE',
+  });
+
+  saveTenantDb();
+
+  res.status(201).json({
+    user: sanitizePublicUser(user),
+    token: rawToken,
+    csrfToken,
+    sessionId: session.id,
+    activeWorkspaceId: ws.id,
+    workspaces: listUserWorkspaces(userId),
+  });
+});
 
 authRouter.post('/register', authRateLimiter, (req: AuthenticatedRequest, res) => {
   const parsed = RegisterSchema.safeParse(req.body);

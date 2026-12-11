@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import type { Server as SocketIOServer } from 'socket.io';
 import {
+  CreateClientAccountSchema,
   CreateWorkspaceSchema,
   InviteMemberSchema,
+  ResetMemberPasswordSchema,
   UpdateMemberRoleSchema,
   UpdateWorkspaceSchema,
 } from '../../../../../packages/validation/index.ts';
@@ -15,9 +17,11 @@ import {
 import {
   addNotification,
   getTenantDb,
+  hashPassword,
   listUserWorkspaces,
   makeId,
   recordAuditLog,
+  sanitizePublicUser,
   saveTenantDb,
 } from '../../store/tenantStore.ts';
 
@@ -280,6 +284,152 @@ export function createWorkspacesRouter(io?: SocketIOServer) {
     saveTenantDb();
     res.json(membership);
   });
+
+  router.post(
+    '/:workspaceId/client-accounts',
+    requireAuth,
+    requireWorkspaceAccess('team:manage'),
+    (req: AuthenticatedRequest, res) => {
+      const parsed = CreateClientAccountSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid client login input' });
+        return;
+      }
+
+      const db = getTenantDb();
+      const ws = db.workspaces.find((w) => w.id === req.workspaceId);
+      if (!ws) {
+        res.status(404).json({ error: 'Workspace not found' });
+        return;
+      }
+
+      const normalizedEmail = parsed.data.email.toLowerCase();
+      if (db.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+        res.status(409).json({ error: 'An account with this email already exists.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const userId = makeId('usr');
+      const memberId = makeId('mem');
+
+      const newUser = {
+        id: userId,
+        email: normalizedEmail,
+        fullName: parsed.data.fullName,
+        passwordHash: hashPassword(parsed.data.password),
+        emailVerified: true,
+        authProvider: 'PASSWORD' as const,
+        firebaseUid: null,
+        timezone: ws.timezone || 'Asia/Kolkata',
+        platformRole: 'USER' as const,
+        createdAt: now,
+      };
+
+      const membership = {
+        id: memberId,
+        workspaceId: ws.id,
+        organizationId: ws.organizationId,
+        userId,
+        role: parsed.data.role,
+        status: 'ACTIVE' as const,
+        createdAt: now,
+      };
+
+      db.users.unshift(newUser);
+      db.memberships.unshift(membership);
+
+      recordAuditLog({
+        workspaceId: ws.id,
+        actorUserId: req.authUser!.id,
+        actorEmail: req.authUser!.email,
+        action: 'CLIENT_LOGIN_CREATED',
+        resourceType: 'USER',
+        resourceId: userId,
+        metadata: { clientEmail: normalizedEmail, role: parsed.data.role },
+        ipAddress: getClientIp(req),
+      });
+
+      const notification = addNotification({
+        workspaceId: ws.id,
+        title: 'Client demo login created',
+        message: `${parsed.data.fullName} (${normalizedEmail}) added as ${parsed.data.role}.`,
+        category: 'WORKSPACE',
+      });
+
+      saveTenantDb();
+      io?.to(`workspace:${ws.id}`).emit('workspace:notification', notification);
+
+      res.status(201).json({
+        user: sanitizePublicUser(newUser),
+        membership,
+        workspaceName: ws.name,
+      });
+    }
+  );
+
+  router.post(
+    '/:workspaceId/members/:memberId/reset-password',
+    requireAuth,
+    requireWorkspaceAccess('team:manage'),
+    (req: AuthenticatedRequest, res) => {
+      const parsed = ResetMemberPasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password' });
+        return;
+      }
+
+      const db = getTenantDb();
+      const membership = db.memberships.find(
+        (m) => m.id === req.params.memberId && m.workspaceId === req.workspaceId && m.status === 'ACTIVE'
+      );
+      if (!membership) {
+        res.status(404).json({ error: 'Workspace member not found' });
+        return;
+      }
+
+      const targetUser = db.users.find((u) => u.id === membership.userId);
+      if (!targetUser) {
+        res.status(404).json({ error: 'User account not found' });
+        return;
+      }
+
+      const isSelf = targetUser.id === req.authUser!.id;
+      const actorIsTopOwner =
+        req.workspaceRole === 'SUPER_ADMIN' || req.workspaceRole === 'BUSINESS_OWNER';
+      if (
+        !isSelf &&
+        !actorIsTopOwner &&
+        (membership.role === 'BUSINESS_OWNER' || targetUser.platformRole === 'SUPER_ADMIN')
+      ) {
+        res.status(403).json({ error: 'Only Business Owners can update owner credentials.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      targetUser.passwordHash = hashPassword(parsed.data.password);
+      targetUser.authProvider = 'PASSWORD';
+      for (const ses of db.sessions) {
+        if (ses.userId === targetUser.id && !ses.revokedAt && ses.id !== req.authSession?.id) {
+          ses.revokedAt = nowIso;
+        }
+      }
+
+      recordAuditLog({
+        workspaceId: req.workspaceId!,
+        actorUserId: req.authUser!.id,
+        actorEmail: req.authUser!.email,
+        action: 'MEMBER_PASSWORD_UPDATED',
+        resourceType: 'USER',
+        resourceId: targetUser.id,
+        metadata: { targetEmail: targetUser.email },
+        ipAddress: getClientIp(req),
+      });
+
+      saveTenantDb();
+      res.json({ ok: true, email: targetUser.email });
+    }
+  );
 
   router.get('/:workspaceId/audit-logs', requireAuth, requireWorkspaceAccess('audit:read'), (req: AuthenticatedRequest, res) => {
     const db = getTenantDb();

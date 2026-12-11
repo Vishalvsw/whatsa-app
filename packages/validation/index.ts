@@ -78,8 +78,36 @@ export const UpdateMemberRoleSchema = z.object({
   role: z.enum(['BUSINESS_ADMIN', 'CAMPAIGN_MANAGER', 'AGENT', 'VIEWER']),
 });
 
+export const PasswordPolicySchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(128)
+  .regex(/[A-Z]/, 'Include at least one uppercase letter')
+  .regex(/[0-9]/, 'Include at least one number');
+
+export const BootstrapDemoSchema = z.object({
+  fullName: z.string().trim().min(2, 'Name must be at least 2 characters').max(80),
+  email: z.string().trim().email('Enter a valid email address').max(120),
+  password: PasswordPolicySchema,
+  workspaceName: z.string().trim().min(2).max(80).optional(),
+});
+
+export const CreateClientAccountSchema = z.object({
+  fullName: z.string().trim().min(2, 'Client name must be at least 2 characters').max(80),
+  email: z.string().trim().email('Enter a valid client email address').max(120),
+  password: PasswordPolicySchema,
+  role: z.enum(['BUSINESS_ADMIN', 'CAMPAIGN_MANAGER', 'AGENT', 'VIEWER']),
+});
+
+export const ResetMemberPasswordSchema = z.object({
+  password: PasswordPolicySchema,
+});
+
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 export type LoginInput = z.infer<typeof LoginSchema>;
 export type CreateWorkspaceInput = z.infer<typeof CreateWorkspaceSchema>;
 export type UpdateWorkspaceInput = z.infer<typeof UpdateWorkspaceSchema>;
 export type InviteMemberInput = z.infer<typeof InviteMemberSchema>;
+export type BootstrapDemoInput = z.infer<typeof BootstrapDemoSchema>;
+export type CreateClientAccountInput = z.infer<typeof CreateClientAccountSchema>;
+export type ResetMemberPasswordInput = z.infer<typeof ResetMemberPasswordSchema>;

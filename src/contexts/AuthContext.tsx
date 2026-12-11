@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { AuthUser, WorkspaceWithRole } from '../../packages/types/index';
-import type { CreateWorkspaceInput, LoginInput, RegisterInput } from '../../packages/validation/index';
+import type {
+  BootstrapDemoInput,
+  CreateWorkspaceInput,
+  LoginInput,
+  RegisterInput,
+} from '../../packages/validation/index';
 import { apiFetch, setAuthRequestContext } from '../lib/api';
 import { signInWithGooglePopup, signOutFirebase, testFirestoreConnection } from '../lib/firebase';
 
@@ -25,6 +30,7 @@ interface AuthContextValue {
   loading: boolean;
   firestoreConnected: boolean;
   login: (input: LoginInput) => Promise<void>;
+  bootstrapDemo: (input: BootstrapDemoInput) => Promise<void>;
   register: (input: RegisterInput) => Promise<AuthSessionResponse['emailVerification']>;
   loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
@@ -75,6 +81,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (input: LoginInput) => {
     const data = await apiFetch<AuthSessionResponse>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    applyAuthResponse(data);
+  };
+
+  const bootstrapDemo = async (input: BootstrapDemoInput) => {
+    const data = await apiFetch<AuthSessionResponse>('/api/v1/auth/bootstrap-demo', {
       method: 'POST',
       body: JSON.stringify(input),
     });
@@ -145,6 +159,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         firestoreConnected,
         login,
+        bootstrapDemo,
         register,
         loginWithGoogle,
         logout,

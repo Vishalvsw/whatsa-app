@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { hasPermission } from '../packages/shared/index.ts';
-import { LoginSchema, RegisterSchema } from '../packages/validation/index.ts';
+import {
+  BootstrapDemoSchema,
+  CreateClientAccountSchema,
+  LoginSchema,
+  RegisterSchema,
+  ResetMemberPasswordSchema,
+} from '../packages/validation/index.ts';
 import { hashPassword, verifyPassword } from '../apps/api/src/store/tenantStore.ts';
 import {
   signSessionCookieValue,
@@ -42,6 +48,35 @@ test('Zod RegisterSchema enforces password policy and business type', () => {
 
   const login = LoginSchema.safeParse({ email: 'test@school.edu', password: 'StrongPassword9' });
   assert.equal(login.success, true);
+});
+
+test('Client account creation and bootstrap schemas enforce password policy and prevent role escalation', () => {
+  const escalated = CreateClientAccountSchema.safeParse({
+    fullName: 'Client User',
+    email: 'client@example.com',
+    password: 'ClientDemo9',
+    role: 'SUPER_ADMIN',
+  });
+  assert.equal(escalated.success, false);
+
+  const weakReset = ResetMemberPasswordSchema.safeParse({ password: 'short' });
+  assert.equal(weakReset.success, false);
+
+  const validClient = CreateClientAccountSchema.safeParse({
+    fullName: 'Priya Client',
+    email: 'priya@client.com',
+    password: 'ClientDemo9',
+    role: 'CAMPAIGN_MANAGER',
+  });
+  assert.equal(validClient.success, true);
+
+  const validBootstrap = BootstrapDemoSchema.safeParse({
+    fullName: 'Demo Owner',
+    email: 'owner@demo.com',
+    password: 'DemoOwner9',
+    workspaceName: 'VSW Retail Hub',
+  });
+  assert.equal(validBootstrap.success, true);
 });
 
 test('RBAC permissions strictly enforce role boundaries', () => {

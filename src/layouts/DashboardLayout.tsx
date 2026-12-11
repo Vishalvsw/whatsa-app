@@ -517,7 +517,14 @@ export function DashboardLayout() {
                       className="text-xs cursor-pointer min-h-[44px] md:min-h-[36px] py-2"
                     >
                       <Settings className="w-4 h-4 mr-2" />
-                      Workspace & Security
+                      Workspace &amp; Security
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => navigate('/app/settings/workspace?tab=team')}
+                      className="text-xs cursor-pointer min-h-[44px] md:min-h-[36px] py-2"
+                    >
+                      <Users className="w-4 h-4 mr-2 text-emerald-700" />
+                      Client Demo Logins
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={() => navigate('/onboarding')}
