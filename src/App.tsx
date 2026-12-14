@@ -18,6 +18,7 @@ import { WhatsAppView } from './components/WhatsAppView';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { WorkspaceSettingsPage } from './pages/WorkspaceSettingsPage';
 import { CreditBalancePage } from './pages/CreditBalancePage';
+import { InboxPage } from './pages/InboxPage';
 import { PhasePlaceholderPage } from './pages/PhasePlaceholderPage';
 import type { NavSection, PublicPage } from './types';
 
@@ -101,22 +102,7 @@ export default function App() {
         <Route path="whatsapp" element={<WhatsAppView onNotify={notify} />} />
         <Route path="settings/workspace" element={<WorkspaceSettingsPage />} />
 
-        <Route
-          path="inbox"
-          element={
-            <PhasePlaceholderPage
-              title="Shared Team Inbox"
-              phaseLabel="Phase 7 Roadmap"
-              description="Real-time multi-agent WhatsApp conversation inbox over Socket.IO with agent assignment and internal notes."
-              deliverables={[
-                'Two-way WhatsApp thread streaming',
-                'Agent assignment & status filters',
-                'Canned replies & media attachments',
-                '24-hour customer care window indicator',
-              ]}
-            />
-          }
-        />
+        <Route path="inbox" element={<InboxPage />} />
         <Route
           path="automation"
           element={

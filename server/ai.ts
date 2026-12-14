@@ -203,11 +203,12 @@ ${JSON.stringify(metrics, null, 2)}`;
 export async function runMvpSupportReply(params: {
   customerMessage: string;
   knowledgeDocuments: KnowledgeDocument[];
+  history?: Array<{ role: 'user' | 'assistant'; text: string }>;
 }) {
   const msg = params.customerMessage.trim();
   const lower = msg.toLowerCase();
 
-  if (['agent', 'human', 'manager', 'refund', 'complaint'].some((k) => lower.includes(k))) {
+  if (['agent', 'human', 'manager', 'refund', 'complaint', 'discount', 'concession', 'waiver'].some((k) => lower.includes(k))) {
     return {
       reply: 'Connecting you with a human support specialist now. Our team will assist you shortly.',
       escalateToHuman: true,
@@ -237,12 +238,21 @@ export async function runMvpSupportReply(params: {
   }
 
   const kbContext = matched.map((d) => `${d.title}: ${d.contentText}`).join('\n');
+  const historyTranscript = (params.history || [])
+    .slice(-6)
+    .map((h) => `${h.role === 'user' ? 'Customer' : 'Assistant'}: ${h.text}`)
+    .join('\n');
+
   const gemini = await getGeminiSdk();
   if (gemini) {
     const { ai } = gemini;
+    const promptWithHistory = historyTranscript
+      ? `Recent conversation:\n${historyTranscript}\n\nLatest customer message:\n${msg}`
+      : msg;
+
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
-      contents: msg,
+      contents: promptWithHistory,
       config: {
         systemInstruction: `Answer the customer concisely using ONLY these approved business facts. Never invent prices or policies:\n${kbContext}`,
       },

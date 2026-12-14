@@ -15,6 +15,7 @@ interface RegisteredStore {
 
 const stores = new Map<string, RegisteredStore>();
 const dirtyKeys = new Set<string>();
+const hydratedKeys = new Set<string>();
 let hydratedOnce = false;
 let redisClient: IORedis | null = null;
 let redisUnavailable = false;
@@ -150,6 +151,10 @@ export function registerPersistentStore(store: RegisteredStore): void {
   stores.set(store.key, store);
 }
 
+export function isStoreRegistered(key: string): boolean {
+  return stores.has(key);
+}
+
 export function markStoreDirty(key: string): void {
   dirtyKeys.add(key);
 }
@@ -158,11 +163,12 @@ export async function ensureStoresHydrated(): Promise<void> {
   const status = getPersistenceStatus();
   const hasRemote = status.mode === 'vercel-kv-rest' || status.mode === 'redis-url';
 
-  if (!hasRemote && hydratedOnce) {
+  if (!hasRemote && hydratedOnce && Array.from(stores.keys()).every((k) => hydratedKeys.has(k))) {
     return;
   }
 
   for (const store of stores.values()) {
+    if (!hasRemote && hydratedKeys.has(store.key)) continue;
     try {
       if (status.mode === 'vercel-kv-rest') {
         const remote = await kvRestGet(store.key);
@@ -188,7 +194,11 @@ export async function ensureStoresHydrated(): Promise<void> {
             await client.set(store.key, initial);
           }
         }
+      } else {
+        const local = store.readSeedOrLocal();
+        store.applyRawJson(local);
       }
+      hydratedKeys.add(store.key);
     } catch (err) {
       console.warn(
         `[VSW Persistence] Remote hydration failed for ${store.key}:`,

@@ -6,6 +6,7 @@ import type { MessageStatus } from '../../../server/types';
 import type { VariableMapping } from './bulkSenderValidator';
 
 export interface BulkMessageJobPayload {
+  workspaceId?: string;
   runId: string;
   campaignId: string;
   contactId: string;
@@ -33,6 +34,7 @@ export interface BulkJobRecord {
 }
 
 export interface BulkSendRun {
+  workspaceId?: string;
   id: string;
   campaignId: string;
   campaignName: string;
@@ -130,7 +132,7 @@ async function initBullMqIfConfigured(): Promise<boolean> {
 }
 
 function updateCampaignMetricsFromRun(run: BulkSendRun) {
-  const db = getDb();
+  const db = getDb(run.workspaceId);
   const cmp = db.campaigns.find((c) => c.id === run.campaignId);
   if (!cmp) return;
 
@@ -147,7 +149,7 @@ function updateCampaignMetricsFromRun(run: BulkSendRun) {
     cmp.status = 'PROCESSING';
   }
   cmp.updatedAt = new Date().toISOString();
-  saveDb();
+  saveDb(run.workspaceId);
 }
 
 function markJobFailed(runId: string, contactId: string, errorMessage: string) {
@@ -241,7 +243,7 @@ async function processSingleMessageJob(payload: BulkMessageJobPayload, attempt =
     return;
   }
 
-  const db = getDb();
+  const db = getDb(payload.workspaceId);
   const isSuppressedNow = db.suppressionList.some((s) => s.phoneE164 === payload.phoneE164);
   if (isSuppressedNow) {
     jobRec.status = 'SKIPPED';
@@ -358,6 +360,7 @@ async function runFallbackAsyncQueue(
 }
 
 export async function enqueueBulkSendRun(params: {
+  workspaceId?: string;
   campaignId: string;
   campaignName: string;
   templateId: string;
@@ -413,6 +416,7 @@ export async function enqueueBulkSendRun(params: {
   ];
 
   const run: BulkSendRun = {
+    workspaceId: params.workspaceId,
     id: runId,
     campaignId: params.campaignId,
     campaignName: params.campaignName,
@@ -438,6 +442,7 @@ export async function enqueueBulkSendRun(params: {
   if (runsStore.length > 50) runsStore.pop();
 
   const payloads: BulkMessageJobPayload[] = params.eligiblePayloads.map((item) => ({
+    workspaceId: params.workspaceId,
     runId,
     campaignId: params.campaignId,
     contactId: item.contactId,

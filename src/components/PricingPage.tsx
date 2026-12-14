@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, ArrowRight } from 'lucide-react';
+import { apiFetch } from '../lib/api';
 import type { PublicPage } from '../types';
 
 interface PricingPageProps {
@@ -89,6 +90,8 @@ export function PricingPage({ onOpenWorkspace, onNavigatePage }: PricingPageProp
   const [email, setEmail] = useState('');
   const [volume, setVolume] = useState('100,000 - 1,000,000 contacts');
   const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   function formatPrice(plan: PlanDef): string {
     const base = currency === 'INR' ? plan.inrMonthly : plan.usdMonthly;
@@ -97,10 +100,26 @@ export function PricingPage({ onOpenWorkspace, onNavigatePage }: PricingPageProp
     return currency === 'INR' ? `₹${effective.toLocaleString('en-IN')}` : `$${effective.toLocaleString('en-US')}`;
   }
 
-  function handleInquirySubmit(e: React.FormEvent) {
+  async function handleInquirySubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!orgName.trim() || !email.trim()) return;
-    setSubmitted(true);
+    if (!orgName.trim() || !email.trim() || submitting) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      await apiFetch('/api/v1/public/enterprise-inquiry', {
+        method: 'POST',
+        body: JSON.stringify({
+          organizationName: orgName.trim(),
+          email: email.trim(),
+          estimatedVolume: volume,
+        }),
+      });
+      setSubmitted(true);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Could not submit inquiry right now.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -292,11 +311,17 @@ export function PricingPage({ onOpenWorkspace, onNavigatePage }: PricingPageProp
                   <option value="1,000,000+ contacts">1,000,000+ contacts</option>
                 </select>
               </div>
+              {submitError && (
+                <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                  {submitError}
+                </div>
+              )}
               <button
                 type="submit"
-                className="px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                disabled={submitting}
+                className="px-4 py-2 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg"
               >
-                Submit Inquiry
+                {submitting ? 'Submitting...' : 'Submit Inquiry'}
               </button>
             </form>
           )}

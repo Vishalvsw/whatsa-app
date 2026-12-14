@@ -37,16 +37,22 @@ const EnqueueRequestSchema = ValidateRequestSchema.extend({
 
 export const bulkSenderRouter = Router();
 
-function resolveTargetContacts(contactIds: 'ALL' | string[]) {
-  const db = getDb();
+function resolveWorkspaceId(req: { headers?: Record<string, string | string[] | undefined> }): string {
+  const raw = req.headers?.['x-workspace-id'];
+  return typeof raw === 'string' && /^[a-zA-Z0-9_-]{2,80}$/.test(raw) ? raw : 'ws_vsw_retail_hub';
+}
+
+function resolveTargetContacts(wsId: string, contactIds: 'ALL' | string[]) {
+  const db = getDb(wsId);
   const activeContacts = db.contacts.filter((c) => !c.deletedAt);
   if (contactIds === 'ALL') return activeContacts;
   const idSet = new Set(contactIds);
   return activeContacts.filter((c) => idSet.has(c.id));
 }
 
-bulkSenderRouter.get('/status', (_req, res) => {
-  const db = getDb();
+bulkSenderRouter.get('/status', (req, res) => {
+  const wsId = resolveWorkspaceId(req);
+  const db = getDb(wsId);
   res.json({
     ...getBulkQueueEngineStatus(),
     whatsappMode: db.whatsappAccount.mode,
@@ -62,9 +68,10 @@ bulkSenderRouter.post('/validate', (req, res) => {
     return;
   }
 
-  const db = getDb();
+  const wsId = resolveWorkspaceId(req);
+  const db = getDb(wsId);
   const template = db.templates.find((t) => t.id === parsed.data.templateId);
-  const contacts = resolveTargetContacts(parsed.data.contactIds);
+  const contacts = resolveTargetContacts(wsId, parsed.data.contactIds);
   const suppressedPhones = new Set(db.suppressionList.map((s) => s.phoneE164));
 
   const validation = validateBulkCampaignPayload({
@@ -84,9 +91,10 @@ bulkSenderRouter.post('/enqueue', async (req, res) => {
     return;
   }
 
-  const db = getDb();
+  const wsId = resolveWorkspaceId(req);
+  const db = getDb(wsId);
   const template = db.templates.find((t) => t.id === parsed.data.templateId);
-  const contacts = resolveTargetContacts(parsed.data.contactIds);
+  const contacts = resolveTargetContacts(wsId, parsed.data.contactIds);
   const suppressedPhones = new Set(db.suppressionList.map((s) => s.phoneE164));
 
   const validation = validateBulkCampaignPayload({
@@ -157,7 +165,7 @@ bulkSenderRouter.post('/enqueue', async (req, res) => {
   };
 
   db.campaigns.unshift(campaign);
-  saveDb();
+  saveDb(wsId);
 
   const contactMap = new Map(contacts.map((c) => [c.id, c]));
   const eligiblePayloads = validation.results
@@ -187,6 +195,7 @@ bulkSenderRouter.post('/enqueue', async (req, res) => {
     }));
 
   const run = await enqueueBulkSendRun({
+    workspaceId: wsId,
     campaignId,
     campaignName: parsed.data.campaignName,
     templateId: template.id,

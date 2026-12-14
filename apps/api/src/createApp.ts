@@ -1,5 +1,6 @@
 import express, { type Express } from 'express';
 import type { Server as SocketIOServer } from 'socket.io';
+import { z } from 'zod';
 import {
   centralizedErrorHandler,
   createRateLimiter,
@@ -11,11 +12,15 @@ import {
 import { authRouter } from './modules/auth/authRouter';
 import { createWorkspacesRouter } from './modules/workspaces/workspacesRouter';
 import { bulkSenderRouter } from './modules/campaigns/bulkSenderRouter';
+import { createInboxRouter } from './modules/inbox/inboxRouter';
+import { automationRouter } from './modules/automation/automationRouter';
+import { analyticsRouter } from './modules/analytics/analyticsRouter';
 import { attachBulkSenderSocket } from '../../worker/src/bulkCampaignQueue';
-import { webhookRouter } from '../../webhook/src/webhookRouter';
+import { createWebhookRouter } from '../../webhook/src/webhookRouter';
 import { getWorkerQueueStats } from '../../worker/src/workerService';
 import { getTenantDb } from './store/tenantStore';
 import { envConfig } from './config/env';
+import { applyWorkspaceOptOut, matchesOptOutKeyword } from './lib/whatsappGateway';
 import { encryptCredential, signWebhookPayload, verifyWebhookSignature } from '../../../server/crypto';
 import {
   autoDetectMapping,
@@ -24,52 +29,27 @@ import {
   sanitizeCsvCell,
   validateContactRow,
 } from '../../../server/phone';
-import { getDb, saveDb, uid } from '../../../server/store';
-import { ensureStoresHydrated, flushPersistentStores, getPersistenceStatus } from '../../../server/persistence';
+import { ensureWorkspaceHydrated, getDb, saveDb, uid } from '../../../server/store';
+import { flushPersistentStores, getPersistenceStatus } from '../../../server/persistence';
 import { buildMvpMetrics, runMvpCampaignAssistant, runMvpSupportReply } from '../../../server/ai';
 import type { Campaign, CampaignRecipient, Contact, ContactImportErrorRow } from '../../../server/types';
 
-const OPT_OUT_KEYWORDS = ['stop', 'unsubscribe', 'cancel', 'opt out', 'opt-out'];
+const EnterpriseInquirySchema = z.object({
+  organizationName: z.string().trim().min(2, 'Organization name is required').max(120),
+  email: z.string().trim().email('Valid work email is required').max(140),
+  estimatedVolume: z.string().trim().min(2).max(100),
+});
 
-function matchesOptOut(text: string): string | null {
-  const lower = text.trim().toLowerCase();
-  for (const kw of OPT_OUT_KEYWORDS) {
-    if (lower === kw || lower.includes(kw)) return kw.toUpperCase();
+function resolveReqWorkspaceId(req: express.Request): string {
+  const hdr = req.headers['x-workspace-id'];
+  if (typeof hdr === 'string' && /^[a-zA-Z0-9_-]{2,80}$/.test(hdr)) {
+    return hdr;
   }
-  return null;
-}
-
-function applyOptOut(
-  phoneE164: string,
-  reason: string,
-  source: 'INBOUND_OPT_OUT' | 'MANUAL',
-  keyword: string | null
-) {
-  const db = getDb();
-  const now = new Date().toISOString();
-  if (!db.suppressionList.some((s) => s.phoneE164 === phoneE164)) {
-    db.suppressionList.unshift({
-      id: uid('sup'),
-      phoneE164,
-      reason,
-      source,
-      keywordMatched: keyword,
-      createdAt: now,
-    });
+  const authReq = req as AuthenticatedRequest;
+  if (authReq.workspaceId && /^[a-zA-Z0-9_-]{2,80}$/.test(authReq.workspaceId)) {
+    return authReq.workspaceId;
   }
-  for (const contact of db.contacts) {
-    if (contact.phoneE164 === phoneE164 && !contact.deletedAt) {
-      contact.isSuppressed = true;
-      contact.consentStatus = 'WITHDRAWN';
-      contact.updatedAt = now;
-      for (const rec of db.consentRecords) {
-        if (rec.contactId === contact.id && rec.status !== 'WITHDRAWN') {
-          rec.status = 'WITHDRAWN';
-          rec.withdrawnAt = now;
-        }
-      }
-    }
-  }
+  return 'ws_vsw_retail_hub';
 }
 
 function isAllowedOrigin(origin: string, req: express.Request): boolean {
@@ -123,7 +103,8 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   // Hydrate persistent stores before handling API requests and flush writes before response completes
   app.use('/api', async (req, res, next) => {
     try {
-      await ensureStoresHydrated();
+      const wsId = resolveReqWorkspaceId(req);
+      await ensureWorkspaceHydrated(wsId);
       if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
         const origJson = res.json.bind(res);
         const origSend = res.send.bind(res);
@@ -160,23 +141,63 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     res.json({
       status: 'ok',
       service: 'vsw-campaign-ai',
-      version: '1.0.0-phase1',
+      version: '1.1.0',
       runtime: envConfig.isServerless ? 'vercel-serverless' : 'node-server',
       persistence,
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
       metaWebhookConfigured: Boolean(envConfig.metaWebhookVerifyToken && envConfig.metaAppSecret),
       workerQueue: getWorkerQueueStats(),
+      modules: [
+        'auth',
+        'workspaces',
+        'contacts',
+        'imports',
+        'consent',
+        'templates',
+        'campaigns',
+        'bulk-sender',
+        'inbox',
+        'automations',
+        'analytics',
+        'ai',
+        'whatsapp',
+        'billing',
+        'webhooks',
+      ],
     });
+  });
+
+  app.post('/api/v1/public/enterprise-inquiry', (req, res) => {
+    const parsed = EnterpriseInquirySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid inquiry submission' });
+      return;
+    }
+    const db = getDb();
+    const inquiry = {
+      id: uid('inq'),
+      organizationName: parsed.data.organizationName,
+      email: parsed.data.email.toLowerCase(),
+      estimatedVolume: parsed.data.estimatedVolume,
+      createdAt: new Date().toISOString(),
+    };
+    db.enterpriseInquiries = db.enterpriseInquiries || [];
+    db.enterpriseInquiries.unshift(inquiry);
+    saveDb();
+    res.status(201).json({ ok: true, inquiry });
   });
 
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/workspaces', createWorkspacesRouter(options.io));
   app.use('/api/v1/bulk-sender', bulkSenderRouter);
-  app.use('/api/v1/webhooks', webhookRouter);
+  app.use('/api/v1/inbox', createInboxRouter(options.io));
+  app.use('/api/v1/automations', automationRouter);
+  app.use('/api/v1/analytics', analyticsRouter);
+  app.use('/api/v1/webhooks', createWebhookRouter(options.io));
 
   // ── OVERVIEW ────────────────────────────────────────────────────────────────
-  app.get('/api/v1/overview', (_req, res) => {
-    const db = getDb();
+  app.get('/api/v1/overview', (req, res) => {
+    const db = getDb(resolveReqWorkspaceId(req));
     const metrics = buildMvpMetrics(db.businessName, db.contacts, db.contactImports, db.campaigns);
     const acceptedTotal = db.campaigns.reduce((s, c) => s + c.acceptedCount, 0);
     const deliveredTotal = db.campaigns.reduce((s, c) => s + c.deliveredCount, 0);
@@ -278,7 +299,8 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     requireAuth,
     requireWorkspaceAccess('workspace:read'),
     (req: AuthenticatedRequest, res) => {
-      const db = getDb();
+      const wsId = resolveReqWorkspaceId(req);
+      const db = getDb(wsId);
       const tenantDb = getTenantDb();
       const ws = tenantDb.workspaces.find((w) => w.id === req.workspaceId);
       const org = ws ? tenantDb.organizations.find((o) => o.id === ws.organizationId) : undefined;
@@ -360,7 +382,8 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
         return;
       }
 
-      const db = getDb();
+      const wsId = resolveReqWorkspaceId(req);
+      const db = getDb(wsId);
       const acceptedTotal = db.campaigns.reduce((s, c) => s + c.acceptedCount, 0);
       const currentBalance = db.creditBalance ?? Math.max(0, 1068 - acceptedTotal);
       const nextBalance = currentBalance + rawAmount;
@@ -383,7 +406,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
         createdAt: new Date().toISOString(),
       };
       db.creditTransactions.unshift(tx);
-      saveDb();
+      saveDb(wsId);
 
       res.status(201).json({
         ok: true,
@@ -398,7 +421,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
 
   // ── CONTACTS & BULK IMPORT ──────────────────────────────────────────────────
   app.get('/api/v1/contacts', (req, res) => {
-    const db = getDb();
+    const db = getDb(resolveReqWorkspaceId(req));
     const { search, formatStatus, consentStatus, isSuppressed, targetCategory } = req.query;
     let items = db.contacts.filter((c) => !c.deletedAt);
 
@@ -430,8 +453,9 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   app.post('/api/v1/contacts', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
     const { fullName, phoneRaw, email, city, consentStatus, targetCategory } = req.body || {};
-    const db = getDb();
+    const db = getDb(wsId);
     const validation = validateContactRow({ fullName, phoneRaw, email }, 'IN');
     const isDuplicate =
       validation.phone.valid &&
@@ -468,29 +492,118 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     };
 
     db.contacts.unshift(contact);
-    saveDb();
+    saveDb(wsId);
     res.status(201).json(contact);
   });
 
+  app.patch('/api/v1/contacts/:id', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
+    const contact = db.contacts.find((c) => c.id === req.params.id && !c.deletedAt);
+    if (!contact) {
+      res.status(404).json({ error: 'Contact not found' });
+      return;
+    }
+
+    const { fullName, phoneRaw, email, city, targetCategory, consentStatus } = req.body || {};
+    const nextFullName = fullName !== undefined ? (fullName ? String(fullName).trim() : null) : contact.fullName;
+    const nextPhoneRaw = phoneRaw !== undefined ? String(phoneRaw).trim() : contact.phoneRaw;
+    const nextEmail = email !== undefined ? (email ? String(email).trim() : null) : contact.email;
+
+    const validation = validateContactRow(
+      {
+        fullName: nextFullName ?? undefined,
+        phoneRaw: nextPhoneRaw,
+        email: nextEmail ?? undefined,
+      },
+      'IN'
+    );
+
+    const isSuppressed =
+      validation.phone.valid &&
+      validation.phone.e164 &&
+      db.suppressionList.some((s) => s.phoneE164 === validation.phone.e164);
+
+    contact.fullName = nextFullName;
+    contact.phoneRaw = nextPhoneRaw;
+    contact.countryCode = validation.phone.countryCode;
+    contact.phoneE164 = validation.phone.e164;
+    contact.email = nextEmail;
+    contact.emailValid = validation.emailValid;
+    if (city !== undefined) contact.city = city ? String(city).trim() : null;
+    if (targetCategory !== undefined) contact.targetCategory = targetCategory || 'GENERAL';
+    contact.formatStatus = validation.phone.valid ? 'VALID' : 'INVALID';
+    contact.qualityIssues = [...validation.issues];
+    if (!isSuppressed && (consentStatus === 'VERIFIED' || consentStatus === 'MISSING' || consentStatus === 'UNDER_REVIEW')) {
+      contact.consentStatus = consentStatus;
+    } else if (isSuppressed) {
+      contact.isSuppressed = true;
+      contact.consentStatus = 'WITHDRAWN';
+    }
+    contact.updatedAt = new Date().toISOString();
+
+    saveDb(wsId);
+    res.json(contact);
+  });
+
+  app.post('/api/v1/contacts/bulk-action', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
+    const { contactIds, action, targetCategory } = req.body || {};
+    if (!Array.isArray(contactIds) || contactIds.length === 0) {
+      res.status(400).json({ error: 'Select at least one contact ID' });
+      return;
+    }
+    const idSet = new Set(contactIds.map(String));
+    const now = new Date().toISOString();
+    let updated = 0;
+
+    for (const c of db.contacts) {
+      if (c.deletedAt || !idSet.has(c.id)) continue;
+      if (action === 'DELETE') {
+        c.deletedAt = now;
+        updated++;
+      } else if (action === 'SET_CATEGORY' && targetCategory) {
+        c.targetCategory = targetCategory;
+        c.updatedAt = now;
+        updated++;
+      }
+    }
+
+    saveDb(wsId);
+    res.json({ ok: true, updated });
+  });
+
   app.delete('/api/v1/contacts/:id', (req, res) => {
-    const db = getDb();
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
     const contact = db.contacts.find((c) => c.id === req.params.id && !c.deletedAt);
     if (!contact) {
       res.status(404).json({ error: 'Contact not found' });
       return;
     }
     contact.deletedAt = new Date().toISOString();
-    saveDb();
+    saveDb(wsId);
     res.json({ ok: true });
   });
 
-  app.get('/api/v1/contacts/export', (_req, res) => {
-    const db = getDb();
+  app.get('/api/v1/contacts/export', (req, res) => {
+    const db = getDb(resolveReqWorkspaceId(req));
     const contacts = db.contacts.filter((c) => !c.deletedAt);
-    const lines = ['id,full_name,phone_e164,email,city,format_status,consent_status,is_suppressed'];
+    const lines = ['id,full_name,phone_e164,email,city,target_category,format_status,consent_status,is_suppressed'];
     for (const c of contacts) {
       lines.push(
-        [c.id, c.fullName, c.phoneE164 || c.phoneRaw, c.email, c.city, c.formatStatus, c.consentStatus, c.isSuppressed]
+        [
+          c.id,
+          c.fullName,
+          c.phoneE164 || c.phoneRaw,
+          c.email,
+          c.city,
+          c.targetCategory || 'GENERAL',
+          c.formatStatus,
+          c.consentStatus,
+          c.isSuppressed,
+        ]
           .map(sanitizeCsvCell)
           .join(',')
       );
@@ -506,7 +619,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       res.status(400).json({ error: 'CSV content is required' });
       return;
     }
-    const db = getDb();
+    const db = getDb(resolveReqWorkspaceId(req));
     const parsed = parseCsvContent(csvText);
     const suggestedMapping = autoDetectMapping(parsed.headers);
     const activeMapping: Record<string, string> =
@@ -667,7 +780,8 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       return;
     }
 
-    const db = getDb();
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
     const parsed = parseCsvContent(csvText);
     const importId = uid('imp');
     const now = new Date().toISOString();
@@ -799,16 +913,16 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       createdAt: now,
     };
     db.contactImports.unshift(job);
-    saveDb();
+    saveDb(wsId);
     res.status(201).json(job);
   });
 
-  app.get('/api/v1/imports', (_req, res) => {
-    res.json(getDb().contactImports);
+  app.get('/api/v1/imports', (req, res) => {
+    res.json(getDb(resolveReqWorkspaceId(req)).contactImports);
   });
 
   app.get('/api/v1/imports/:id/errors.csv', (req, res) => {
-    const job = getDb().contactImports.find((i) => i.id === req.params.id);
+    const job = getDb(resolveReqWorkspaceId(req)).contactImports.find((i) => i.id === req.params.id);
     if (!job) {
       res.status(404).json({ error: 'Import job not found' });
       return;
@@ -825,8 +939,8 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   // ── CONSENT & OPT-OUT SUPPRESSION ───────────────────────────────────────────
-  app.get('/api/v1/consent', (_req, res) => {
-    const db = getDb();
+  app.get('/api/v1/consent', (req, res) => {
+    const db = getDb(resolveReqWorkspaceId(req));
     const contacts = db.contacts.filter((c) => !c.deletedAt);
     const records = db.consentRecords.map((r) => {
       const contact = contacts.find((c) => c.id === r.contactId);
@@ -853,8 +967,9 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   app.post('/api/v1/consent/record', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
     const { contactId, consentSource, evidenceRef } = req.body || {};
-    const db = getDb();
+    const db = getDb(wsId);
     const contact = db.contacts.find((c) => c.id === contactId && !c.deletedAt);
     if (!contact) {
       res.status(404).json({ error: 'Contact not found' });
@@ -880,17 +995,18 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     contact.consentStatus = 'VERIFIED';
     contact.updatedAt = now;
     db.consentRecords.unshift(rec);
-    saveDb();
+    saveDb(wsId);
     res.status(201).json(rec);
   });
 
   app.post('/api/v1/consent/:id/review', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
     const { decision } = req.body || {};
     if (decision !== 'VERIFIED' && decision !== 'MISSING') {
       res.status(400).json({ error: 'Decision must be VERIFIED or MISSING' });
       return;
     }
-    const db = getDb();
+    const db = getDb(wsId);
     const rec = db.consentRecords.find((r) => r.id === req.params.id);
     if (!rec) {
       res.status(404).json({ error: 'Consent record not found' });
@@ -904,34 +1020,36 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       contact.consentStatus = decision;
       contact.updatedAt = now;
     }
-    saveDb();
+    saveDb(wsId);
     res.json(rec);
   });
 
   app.post('/api/v1/consent/opt-out', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
     const { phoneRaw, reason } = req.body || {};
     const norm = normalizePhoneE164(phoneRaw, undefined, 'IN');
     if (!norm.valid || !norm.e164) {
       res.status(400).json({ error: norm.issueMessage || 'Valid E.164 phone number is required' });
       return;
     }
-    applyOptOut(norm.e164, String(reason || 'Manual opt-out'), 'MANUAL', null);
-    saveDb();
+    applyWorkspaceOptOut(wsId, norm.e164, String(reason || 'Manual opt-out'), 'MANUAL', null);
+    saveDb(wsId);
     res.status(201).json({ ok: true, phoneE164: norm.e164 });
   });
 
   // ── TEMPLATES ───────────────────────────────────────────────────────────────
-  app.get('/api/v1/templates', (_req, res) => {
-    res.json(getDb().templates);
+  app.get('/api/v1/templates', (req, res) => {
+    res.json(getDb(resolveReqWorkspaceId(req)).templates);
   });
 
   app.post('/api/v1/templates', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
     const { name, category, targetCategory, language, brandColor, headerText, bodyText, footerText, ctaText, ctaUrl } = req.body || {};
     if (!name || !bodyText) {
       res.status(400).json({ error: 'Template name and body text are required' });
       return;
     }
-    const db = getDb();
+    const db = getDb(wsId);
     const now = new Date().toISOString();
     const tpl = {
       id: uid('tpl'),
@@ -951,12 +1069,59 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       updatedAt: now,
     };
     db.templates.unshift(tpl);
-    saveDb();
+    saveDb(wsId);
     res.status(201).json(tpl);
   });
 
+  app.patch('/api/v1/templates/:id', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
+    const tpl = db.templates.find((t) => t.id === req.params.id);
+    if (!tpl) {
+      res.status(404).json({ error: 'Template not found' });
+      return;
+    }
+    const { name, category, targetCategory, language, brandColor, headerText, bodyText, footerText, ctaText, ctaUrl } =
+      req.body || {};
+    if (typeof name === 'string' && name.trim()) {
+      tpl.name = name.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_');
+    }
+    if (category === 'MARKETING' || category === 'UTILITY' || category === 'AUTHENTICATION') {
+      tpl.category = category;
+    }
+    if (typeof targetCategory === 'string' && targetCategory.trim()) {
+      tpl.targetCategory = targetCategory.trim() as Campaign['targetCategory'];
+    }
+    if (language === 'en' || language === 'hi' || language === 'kn' || language === 'mr') {
+      tpl.language = language;
+    }
+    if (typeof brandColor === 'string') tpl.brandColor = brandColor;
+    if (typeof headerText === 'string') tpl.headerText = headerText;
+    if (typeof bodyText === 'string' && bodyText.trim()) tpl.bodyText = bodyText;
+    if (typeof footerText === 'string') tpl.footerText = footerText;
+    if (typeof ctaText === 'string') tpl.ctaText = ctaText;
+    if (typeof ctaUrl === 'string') tpl.ctaUrl = ctaUrl;
+    tpl.updatedAt = new Date().toISOString();
+    saveDb(wsId);
+    res.json(tpl);
+  });
+
+  app.delete('/api/v1/templates/:id', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
+    const idx = db.templates.findIndex((t) => t.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Template not found' });
+      return;
+    }
+    db.templates.splice(idx, 1);
+    saveDb(wsId);
+    res.json({ ok: true });
+  });
+
   app.post('/api/v1/templates/:id/submit', (req, res) => {
-    const db = getDb();
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
     const tpl = db.templates.find((t) => t.id === req.params.id);
     if (!tpl) {
       res.status(404).json({ error: 'Template not found' });
@@ -965,22 +1130,23 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     tpl.approvalStatus = db.whatsappAccount.mode === 'MOCK' ? 'APPROVED' : 'PENDING';
     tpl.metaTemplateId = tpl.metaTemplateId || `meta_tpl_${Date.now().toString().slice(-6)}`;
     tpl.updatedAt = new Date().toISOString();
-    saveDb();
+    saveDb(wsId);
     res.json(tpl);
   });
 
   // ── CAMPAIGNS (COMPLIANCE CHECK + HUMAN APPROVAL GATE + DISPATCH) ───────────
-  app.get('/api/v1/campaigns', (_req, res) => {
-    res.json(getDb().campaigns);
+  app.get('/api/v1/campaigns', (req, res) => {
+    res.json(getDb(resolveReqWorkspaceId(req)).campaigns);
   });
 
   app.post('/api/v1/campaigns', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
     const { name, objective, templateId, language, targetCategory } = req.body || {};
     if (!name || !templateId) {
       res.status(400).json({ error: 'Campaign name and template are required' });
       return;
     }
-    const db = getDb();
+    const db = getDb(wsId);
     const now = new Date().toISOString();
     const campaign: Campaign = {
       id: uid('cmp'),
@@ -1005,12 +1171,13 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       updatedAt: now,
     };
     db.campaigns.unshift(campaign);
-    saveDb();
+    saveDb(wsId);
     res.status(201).json(campaign);
   });
 
   app.patch('/api/v1/campaigns/:id', (req, res) => {
-    const db = getDb();
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
     if (!campaign) {
       res.status(404).json({ error: 'Campaign not found' });
@@ -1037,12 +1204,13 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       campaign.language = language;
     }
     campaign.updatedAt = new Date().toISOString();
-    saveDb();
+    saveDb(wsId);
     res.json(campaign);
   });
 
   app.post('/api/v1/campaigns/:id/validate-compliance', (req, res) => {
-    const db = getDb();
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
     if (!campaign) {
       res.status(404).json({ error: 'Campaign not found' });
@@ -1093,12 +1261,13 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     campaign.recipients = recipients;
     campaign.status = 'READY_FOR_APPROVAL';
     campaign.updatedAt = new Date().toISOString();
-    saveDb();
+    saveDb(wsId);
     res.json(campaign);
   });
 
   app.post('/api/v1/campaigns/:id/approve', (req, res) => {
-    const db = getDb();
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
     if (!campaign) {
       res.status(404).json({ error: 'Campaign not found' });
@@ -1113,12 +1282,13 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     campaign.approvedAt = now;
     campaign.approvalNotes = 'Human-approved after compliance check';
     campaign.updatedAt = now;
-    saveDb();
+    saveDb(wsId);
     res.json(campaign);
   });
 
   app.post('/api/v1/campaigns/:id/dispatch', (req, res) => {
-    const db = getDb();
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
     if (!campaign) {
       res.status(404).json({ error: 'Campaign not found' });
@@ -1167,12 +1337,13 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       const currentBalance = db.creditBalance ?? 1065;
       db.creditBalance = Math.max(0, currentBalance - accepted);
     }
-    saveDb();
+    saveDb(wsId);
     res.json(campaign);
   });
 
   app.post('/api/v1/campaigns/:id/cancel', (req, res) => {
-    const db = getDb();
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
     const campaign = db.campaigns.find((c) => c.id === req.params.id);
     if (!campaign) {
       res.status(404).json({ error: 'Campaign not found' });
@@ -1180,7 +1351,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     }
     campaign.status = 'CANCELLED';
     campaign.updatedAt = new Date().toISOString();
-    saveDb();
+    saveDb(wsId);
     res.json(campaign);
   });
 
@@ -1192,7 +1363,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
         res.status(400).json({ error: 'Prompt is required' });
         return;
       }
-      const db = getDb();
+      const db = getDb(resolveReqWorkspaceId(req));
       const metrics = buildMvpMetrics(db.businessName, db.contacts, db.contactImports, db.campaigns);
       const result = await runMvpCampaignAssistant({
         prompt: String(prompt),
@@ -1206,17 +1377,18 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     }
   });
 
-  app.get('/api/v1/ai/knowledge', (_req, res) => {
-    res.json(getDb().knowledgeDocuments);
+  app.get('/api/v1/ai/knowledge', (req, res) => {
+    res.json(getDb(resolveReqWorkspaceId(req)).knowledgeDocuments);
   });
 
   app.post('/api/v1/ai/knowledge', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
     const { title, docType = 'FAQ', contentText } = req.body || {};
     if (!title || !contentText) {
       res.status(400).json({ error: 'Title and content are required' });
       return;
     }
-    const db = getDb();
+    const db = getDb(wsId);
     const doc = {
       id: uid('kb'),
       title: String(title).trim(),
@@ -1225,23 +1397,53 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       createdAt: new Date().toISOString(),
     };
     db.knowledgeDocuments.unshift(doc);
-    saveDb();
+    saveDb(wsId);
     res.status(201).json(doc);
+  });
+
+  app.patch('/api/v1/ai/knowledge/:id', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
+    const doc = db.knowledgeDocuments.find((d) => d.id === req.params.id);
+    if (!doc) {
+      res.status(404).json({ error: 'Knowledge document not found' });
+      return;
+    }
+    const { title, docType, contentText } = req.body || {};
+    if (typeof title === 'string' && title.trim()) doc.title = title.trim();
+    if (docType === 'FAQ' || docType === 'CATALOGUE' || docType === 'POLICY') doc.docType = docType;
+    if (typeof contentText === 'string' && contentText.trim()) doc.contentText = contentText.trim();
+    saveDb(wsId);
+    res.json(doc);
+  });
+
+  app.delete('/api/v1/ai/knowledge/:id', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
+    const idx = db.knowledgeDocuments.findIndex((d) => d.id === req.params.id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Knowledge document not found' });
+      return;
+    }
+    db.knowledgeDocuments.splice(idx, 1);
+    saveDb(wsId);
+    res.json({ ok: true });
   });
 
   app.post('/api/v1/ai/support-test', async (req, res) => {
     try {
-      const { customerMessage, phoneRaw } = req.body || {};
+      const wsId = resolveReqWorkspaceId(req);
+      const { customerMessage, phoneRaw, history } = req.body || {};
       if (!customerMessage || !String(customerMessage).trim()) {
         res.status(400).json({ error: 'Customer message is required' });
         return;
       }
-      const optKw = matchesOptOut(String(customerMessage));
+      const optKw = matchesOptOutKeyword(String(customerMessage));
       if (optKw) {
         const norm = phoneRaw ? normalizePhoneE164(phoneRaw, undefined, 'IN') : null;
         if (norm?.e164) {
-          applyOptOut(norm.e164, `Customer sent '${customerMessage}'`, 'INBOUND_OPT_OUT', optKw);
-          saveDb();
+          applyWorkspaceOptOut(wsId, norm.e164, `Customer sent '${customerMessage}'`, 'INBOUND_OPT_OUT', optKw);
+          saveDb(wsId);
         }
         res.json({
           reply: 'You have been unsubscribed from WhatsApp promotional messages.',
@@ -1252,10 +1454,11 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
         });
         return;
       }
-      const db = getDb();
+      const db = getDb(wsId);
       const result = await runMvpSupportReply({
         customerMessage: String(customerMessage),
         knowledgeDocuments: db.knowledgeDocuments,
+        history: Array.isArray(history) ? history : undefined,
       });
       res.json({ ...result, optOutTriggered: false });
     } catch (err) {
@@ -1264,8 +1467,8 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   // ── WHATSAPP INTEGRATION ────────────────────────────────────────────────────
-  app.get('/api/v1/whatsapp', (_req, res) => {
-    const db = getDb();
+  app.get('/api/v1/whatsapp', (req, res) => {
+    const db = getDb(resolveReqWorkspaceId(req));
     res.json({
       account: {
         ...db.whatsappAccount,
@@ -1275,12 +1478,13 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   app.post('/api/v1/whatsapp', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
     const { wabaId, phoneNumberId, displayPhoneNumber, verifiedName, mode, accessToken } = req.body || {};
     if (!wabaId || !phoneNumberId) {
       res.status(400).json({ error: 'WABA ID and Phone Number ID are required' });
       return;
     }
-    const db = getDb();
+    const db = getDb(wsId);
     db.whatsappAccount.wabaId = String(wabaId).trim();
     db.whatsappAccount.phoneNumberId = String(phoneNumberId).trim();
     if (displayPhoneNumber) db.whatsappAccount.displayPhoneNumber = String(displayPhoneNumber).trim();
@@ -1299,15 +1503,16 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
         rotatedAt: new Date().toISOString(),
       };
     }
-    saveDb();
+    saveDb(wsId);
     res.json({ account: { ...db.whatsappAccount, maskedToken: db.credential.maskedHint } });
   });
 
-  app.post('/api/v1/whatsapp/test', (_req, res) => {
-    const db = getDb();
+  app.post('/api/v1/whatsapp/test', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
+    const db = getDb(wsId);
     db.whatsappAccount.lastTestedAt = new Date().toISOString();
     db.whatsappAccount.lastError = null;
-    saveDb();
+    saveDb(wsId);
     res.json({
       ok: true,
       message:
@@ -1319,16 +1524,17 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   });
 
   app.post('/api/v1/whatsapp/simulate-optout-webhook', (req, res) => {
+    const wsId = resolveReqWorkspaceId(req);
     const { phoneRaw, text = 'STOP' } = req.body || {};
     const norm = normalizePhoneE164(phoneRaw || '+919845011223', undefined, 'IN');
     const phoneE164 = norm.e164 || '+919845011223';
     const rawJson = JSON.stringify({ from: phoneE164, text });
     const sig = signWebhookPayload(rawJson);
     const valid = verifyWebhookSignature(rawJson, sig);
-    const kw = matchesOptOut(String(text));
+    const kw = matchesOptOutKeyword(String(text));
     if (valid && kw) {
-      applyOptOut(phoneE164, `Inbound webhook '${text}'`, 'INBOUND_OPT_OUT', kw);
-      saveDb();
+      applyWorkspaceOptOut(wsId, phoneE164, `Inbound webhook '${text}'`, 'INBOUND_OPT_OUT', kw);
+      saveDb(wsId);
     }
     res.json({ ok: true, phoneE164, signatureValid: valid, suppressed: Boolean(kw) });
   });

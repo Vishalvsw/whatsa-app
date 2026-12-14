@@ -19,6 +19,89 @@ export type CampaignStatus =
 
 export type MessageStatus = 'QUEUED' | 'ACCEPTED' | 'DELIVERED' | 'READ' | 'FAILED' | 'SKIPPED';
 
+export type InboxConversationStatus = 'NEEDS_HUMAN' | 'AI_ACTIVE' | 'HUMAN_ACTIVE' | 'RESOLVED';
+export type InboxHandlerMode = 'AI' | 'HUMAN';
+export type InboxIndustryCategory = 'SCHOOL' | 'HOME_CLEANING' | 'RESTAURANT' | 'REAL_ESTATE' | 'RETAIL';
+export type InboxMessageDirection = 'INBOUND' | 'OUTBOUND' | 'NOTE' | 'SYSTEM';
+export type InboxSenderType = 'CONTACT' | 'AI_RECEPTIONIST' | 'AGENT' | 'SYSTEM';
+export type InboxDeliveryStatus = 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
+
+export interface InboxAttachmentRecord {
+  name: string;
+  type: 'PDF' | 'IMAGE';
+  sizeLabel: string;
+}
+
+export interface InboxMessageRecord {
+  id: string;
+  direction: InboxMessageDirection;
+  senderType: InboxSenderType;
+  senderName: string;
+  body: string;
+  timestamp: string;
+  dateGroup: string;
+  deliveryStatus?: InboxDeliveryStatus;
+  providerMessageId?: string | null;
+  kbSource?: string;
+  templateName?: string;
+  attachment?: InboxAttachmentRecord;
+  createdAt?: string;
+}
+
+export interface InboxContactSnapshot {
+  id: string;
+  name: string;
+  phone: string;
+  city: string;
+  category: InboxIndustryCategory;
+  consentStatus: 'VERIFIED' | 'WITHDRAWN';
+  consentSource: string;
+  tags: string[];
+  lastCampaign?: string;
+  crmNote: string;
+}
+
+export interface InboxConversationRecord {
+  id: string;
+  contactId: string | null;
+  contact: InboxContactSnapshot;
+  status: InboxConversationStatus;
+  handlerMode: InboxHandlerMode;
+  assignedAgent: string | null;
+  unreadCount: number;
+  lastMessageAt: string;
+  updatedAt: string;
+  windowExpiresAt: string; // ISO timestamp; <= now means 24h care window expired
+  whatsappPhoneDisplay: string;
+  aiSummary: string;
+  handoffReason?: string;
+  messages: InboxMessageRecord[];
+}
+
+export interface AutomationRuleRecord {
+  id: string;
+  name: string;
+  description: string;
+  triggerType: 'KEYWORD' | 'INBOUND_MESSAGE' | 'NO_CONSENT_STOP' | 'AFTER_HOURS';
+  keywords: string[];
+  targetCategory: BusinessType;
+  actionType: 'AI_REPLY' | 'SEND_TEMPLATE' | 'ESCALATE_HUMAN' | 'OPT_OUT';
+  templateName?: string | null;
+  enabled: boolean;
+  executionCount: number;
+  lastTriggeredAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnterpriseInquiryRecord {
+  id: string;
+  organizationName: string;
+  email: string;
+  estimatedVolume: string;
+  createdAt: string;
+}
+
 export interface Contact {
   id: string;
   importId: string | null;
