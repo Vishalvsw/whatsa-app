@@ -9,21 +9,20 @@ import {
   serverTimestamp,
   setDoc,
   type Firestore,
+  type FirestoreSettings,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 
 function createFirestoreClient(): Firestore {
+  const settings: FirestoreSettings & { useFetchStreams?: boolean } = {
+    experimentalAutoDetectLongPolling: true,
+    ignoreUndefinedProperties: true,
+    useFetchStreams: false,
+  };
   try {
-    return initializeFirestore(
-      app,
-      {
-        experimentalForceLongPolling: true,
-        ignoreUndefinedProperties: true,
-      },
-      firebaseConfig.firestoreDatabaseId
-    );
+    return initializeFirestore(app, settings, firebaseConfig.firestoreDatabaseId);
   } catch {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
