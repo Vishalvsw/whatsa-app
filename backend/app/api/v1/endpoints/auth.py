@@ -7,7 +7,7 @@ from app.api.deps import AuthContext, get_auth_context, get_client_ip
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.repositories.workspace_repo import WorkspaceRepository
-from app.schemas.auth import (
+from app.schemas.user import (
     AuthSessionResponse,
     ChangePasswordRequest,
     ForgotPasswordRequest,

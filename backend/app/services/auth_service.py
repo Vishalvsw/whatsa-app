@@ -117,17 +117,18 @@ class AuthService:
             timezone_name=payload.timezone,
         )
 
-        slug_base = re.sub(r"[^a-z0-9]+", "-", payload.organization_name.lower()).strip("-")[:48]
+        org_name = (payload.organization_name or f"{payload.full_name.strip()}'s Workspace").strip()
+        slug_base = re.sub(r"[^a-z0-9]+", "-", org_name.lower()).strip("-")[:48]
         slug = f"{slug_base or 'vsw-org'}-{secrets.token_hex(3)}"
         org = self.workspaces.create_organization(
-            name=payload.organization_name,
+            name=org_name,
             slug=slug,
             owner_user_id=user.id,
             plan_tier="STARTER",
         )
         ws = self.workspaces.create_workspace(
             organization_id=org.id,
-            name=payload.organization_name,
+            name=org_name,
             business_type=payload.business_type,
             timezone_name=payload.timezone,
         )
