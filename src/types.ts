@@ -9,6 +9,9 @@ export type NavSection =
   | 'templates'
   | 'campaigns'
   | 'bulk-sender'
+  | 'inbox'
+  | 'automation'
+  | 'analytics'
   | 'ai'
   | 'whatsapp'
   | 'billing';

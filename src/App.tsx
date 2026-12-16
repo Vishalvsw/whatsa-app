@@ -19,6 +19,8 @@ import { OnboardingPage } from './pages/OnboardingPage';
 import { WorkspaceSettingsPage } from './pages/WorkspaceSettingsPage';
 import { CreditBalancePage } from './pages/CreditBalancePage';
 import { InboxPage } from './pages/InboxPage';
+import { AutomationPage } from './pages/AutomationPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { PhasePlaceholderPage } from './pages/PhasePlaceholderPage';
 import type { NavSection, PublicPage } from './types';
 
@@ -103,38 +105,8 @@ export default function App() {
         <Route path="settings/workspace" element={<WorkspaceSettingsPage />} />
 
         <Route path="inbox" element={<InboxPage />} />
-        <Route
-          path="automation"
-          element={
-            <PhasePlaceholderPage
-              title="Visual Automation Builder"
-              phaseLabel="Phase 8 Roadmap"
-              description="Trigger, condition, and action workflow engine for keyword auto-replies, lead qualification, and follow-up sequences."
-              deliverables={[
-                'Keyword & webhook triggers',
-                'Conditional branching nodes',
-                'AI Agent grounded FAQ fallback',
-                'Execution logs per contact',
-              ]}
-            />
-          }
-        />
-        <Route
-          path="analytics"
-          element={
-            <PhasePlaceholderPage
-              title="Workspace Analytics & Reports"
-              phaseLabel="Phase 9 Roadmap"
-              description="Deep delivery funnel, agent SLA response times, and industry preset performance reporting."
-              deliverables={[
-                'Campaign ROI & conversion attribution',
-                'Industry benchmark workspaces',
-                'Scheduled CSV/PDF report exports',
-                'Agent response SLA metrics',
-              ]}
-            />
-          }
-        />
+        <Route path="automation" element={<AutomationPage />} />
+        <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="billing" element={<CreditBalancePage />} />
         <Route
           path="admin"

@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
+  BarChart3,
   Bell,
   Building2,
   Check,
@@ -11,6 +12,7 @@ import {
   ChevronsRight,
   CreditCard,
   FileText,
+  GitBranch,
   LayoutGrid,
   ListChecks,
   Menu,
@@ -59,7 +61,9 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/app/campaigns', label: 'Campaigns', icon: ListChecks, section: 'campaigns' },
   { to: '/app/templates', label: 'Templates', icon: FileText, section: 'campaigns' },
   { to: '/app/contacts', label: 'Contacts', icon: Users, section: 'campaigns' },
+  { to: '/app/analytics', label: 'Analytics', icon: BarChart3, section: 'campaigns' },
   { to: '/app/inbox', label: 'Live Inbox', icon: MessageSquare, section: 'whatsapp' },
+  { to: '/app/automation', label: 'Automations', icon: GitBranch, section: 'whatsapp' },
   { to: '/app/consent', label: 'Consent & Opt-Outs', icon: ShieldCheck, section: 'whatsapp' },
   { to: '/app/whatsapp', label: 'WhatsApp Setup', icon: Plug, section: 'whatsapp' },
   { to: '/app/ai', label: 'AI Assistant', icon: Sparkles, section: 'whatsapp' },
