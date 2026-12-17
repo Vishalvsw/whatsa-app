@@ -4,23 +4,48 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  Bot,
   Calendar,
   CheckCircle2,
   MousePointerClick,
   Radio,
+  Repeat,
   Send,
   ShieldCheck,
+  ShoppingBag,
+  Target,
   Wallet,
   XCircle,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { CampaignPerformanceChart } from './CampaignPerformanceChart';
-import type { NavSection, OverviewMetrics } from '../types';
+import type {
+  AppointmentListResponse,
+  FollowUpTaskListResponse,
+  LeadListResponse,
+  NavSection,
+  OverviewMetrics,
+} from '../types';
 
 export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection) => void }) {
   const { data, isLoading, error } = useQuery({
     queryKey: ['overview-metrics'],
     queryFn: () => apiFetch<OverviewMetrics>('/api/v1/overview'),
+  });
+
+  const leadsQuery = useQuery({
+    queryKey: ['overview-leads'],
+    queryFn: () => apiFetch<LeadListResponse>('/api/v1/leads'),
+  });
+
+  const appointmentsQuery = useQuery({
+    queryKey: ['overview-appointments'],
+    queryFn: () => apiFetch<AppointmentListResponse>('/api/v1/appointments'),
+  });
+
+  const followupsQuery = useQuery({
+    queryKey: ['overview-followups'],
+    queryFn: () => apiFetch<FollowUpTaskListResponse>('/api/v1/followups/tasks'),
   });
 
   if (isLoading) {
@@ -231,6 +256,96 @@ export function OverviewView({ onNavigate }: { onNavigate: (section: NavSection)
             </div>
             <div className="mt-4 font-display text-[26px] font-bold text-slate-900 tabular-nums leading-none">
               {campaignsThisMonth.toLocaleString()}
+            </div>
+          </button>
+        </div>
+      </section>
+
+      {/* Section 4: AI Sales & Booking Pipeline */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-display text-[15px] font-semibold text-slate-900">
+            AI Sales &amp; Booking Pipeline
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('chatbot')}
+            className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1 whitespace-nowrap min-h-[36px] touch-manipulation"
+          >
+            <span>Configure 24/7 AI Bot</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('leads')}
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">Hot &amp; Warm Leads</span>
+              <Target className="w-4 h-4 text-emerald-600 shrink-0" />
+            </div>
+            <div className="mt-4 font-display text-[26px] font-bold text-slate-900 tabular-nums leading-none">
+              {((leadsQuery.data?.counts.hot || 0) + (leadsQuery.data?.counts.warm || 0)).toLocaleString()}
+            </div>
+            <div className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
+              {leadsQuery.data?.counts.hot || 0} hot · {leadsQuery.data?.counts.incomplete || 0} incomplete
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('appointments')}
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">Upcoming Bookings</span>
+              <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
+            </div>
+            <div className="mt-4 font-display text-[26px] font-bold text-slate-900 tabular-nums leading-none">
+              {(appointmentsQuery.data?.items || []).filter(
+                (a) => a.status === 'CONFIRMED' || a.status === 'RESCHEDULED'
+              ).length}
+            </div>
+            <div className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
+              {appointmentsQuery.data?.total || 0} total demos &amp; site visits
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('followups')}
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">Pending Follow-ups</span>
+              <Repeat className="w-4 h-4 text-amber-600 shrink-0" />
+            </div>
+            <div className="mt-4 font-display text-[26px] font-bold text-slate-900 tabular-nums leading-none">
+              {followupsQuery.data?.counts.pending || 0}
+            </div>
+            <div className="mt-1.5 text-[11px] text-slate-500 tabular-nums">
+              {followupsQuery.data?.counts.sent || 0} dispatched · opt-out protected
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('catalog')}
+            className="text-left p-5 bg-white border border-slate-200/80 rounded-xl shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-slate-300 transition-colors touch-manipulation"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-500">AI Chatbot &amp; Catalog</span>
+              <ShoppingBag className="w-4 h-4 text-violet-600 shrink-0" />
+            </div>
+            <div className="mt-4 flex items-center gap-2 font-display text-sm font-semibold text-emerald-700">
+              <Bot className="w-4 h-4" />
+              <span>Manage Catalog &amp; Flows</span>
+            </div>
+            <div className="mt-2 text-[11px] text-slate-500">
+              EN · HI · Hinglish WhatsApp sales automation
             </div>
           </button>
         </div>

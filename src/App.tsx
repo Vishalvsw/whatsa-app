@@ -21,6 +21,11 @@ import { CreditBalancePage } from './pages/CreditBalancePage';
 import { InboxPage } from './pages/InboxPage';
 import { AutomationPage } from './pages/AutomationPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
+import { ChatbotSettingsPage } from './pages/ChatbotSettingsPage';
+import { CatalogPage } from './pages/CatalogPage';
+import { LeadsPage } from './pages/LeadsPage';
+import { AppointmentsPage } from './pages/AppointmentsPage';
+import { FollowUpsPage } from './pages/FollowUpsPage';
 import { PhasePlaceholderPage } from './pages/PhasePlaceholderPage';
 import type { NavSection, PublicPage } from './types';
 
@@ -101,6 +106,11 @@ export default function App() {
         <Route path="campaigns" element={<CampaignsView onNotify={notify} />} />
         <Route path="bulk-sender" element={<BulkCampaignSenderView onNotify={notify} />} />
         <Route path="ai" element={<AiAssistantView onNotify={notify} />} />
+        <Route path="chatbot" element={<ChatbotSettingsPage />} />
+        <Route path="catalog" element={<CatalogPage />} />
+        <Route path="leads" element={<LeadsPage />} />
+        <Route path="appointments" element={<AppointmentsPage />} />
+        <Route path="followups" element={<FollowUpsPage />} />
         <Route path="whatsapp" element={<WhatsAppView onNotify={notify} />} />
         <Route path="settings/workspace" element={<WorkspaceSettingsPage />} />
 

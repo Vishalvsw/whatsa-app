@@ -15,6 +15,7 @@ import { bulkSenderRouter } from './modules/campaigns/bulkSenderRouter';
 import { createInboxRouter } from './modules/inbox/inboxRouter';
 import { automationRouter } from './modules/automation/automationRouter';
 import { analyticsRouter } from './modules/analytics/analyticsRouter';
+import { createSalesAutomationRouter } from './modules/salesAutomation/salesAutomationRouter';
 import { attachBulkSenderSocket } from '../../worker/src/bulkCampaignQueue';
 import { createWebhookRouter } from '../../webhook/src/webhookRouter';
 import { getWorkerQueueStats } from '../../worker/src/workerService';
@@ -193,6 +194,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   app.use('/api/v1/inbox', createInboxRouter(options.io));
   app.use('/api/v1/automations', automationRouter);
   app.use('/api/v1/analytics', analyticsRouter);
+  app.use('/api/v1', createSalesAutomationRouter(options.io));
   app.use('/api/v1/webhooks', createWebhookRouter(options.io));
 
   // ── OVERVIEW ────────────────────────────────────────────────────────────────
@@ -422,7 +424,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
   // ── CONTACTS & BULK IMPORT ──────────────────────────────────────────────────
   app.get('/api/v1/contacts', (req, res) => {
     const db = getDb(resolveReqWorkspaceId(req));
-    const { search, formatStatus, consentStatus, isSuppressed, targetCategory } = req.query;
+    const { search, formatStatus, consentStatus, isSuppressed, targetCategory, leadStatus, tag } = req.query;
     let items = db.contacts.filter((c) => !c.deletedAt);
 
     if (formatStatus && formatStatus !== 'ALL') {
@@ -433,6 +435,13 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     }
     if (targetCategory && targetCategory !== 'ALL') {
       items = items.filter((c) => (c.targetCategory || 'GENERAL') === targetCategory);
+    }
+    if (leadStatus && leadStatus !== 'ALL') {
+      items = items.filter((c) => (c.leadStatus || 'NEW') === leadStatus);
+    }
+    if (tag && typeof tag === 'string' && tag.trim()) {
+      const tLower = tag.trim().toLowerCase();
+      items = items.filter((c) => (c.tags || []).some((x) => x.toLowerCase().includes(tLower)));
     }
     if (isSuppressed === 'true') items = items.filter((c) => c.isSuppressed);
     if (isSuppressed === 'false') items = items.filter((c) => !c.isSuppressed);
@@ -445,7 +454,8 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
           (c.phoneE164 || '').toLowerCase().includes(q) ||
           c.phoneRaw.toLowerCase().includes(q) ||
           (c.email || '').toLowerCase().includes(q) ||
-          (c.city || '').toLowerCase().includes(q)
+          (c.city || '').toLowerCase().includes(q) ||
+          (c.tags || []).some((t) => t.toLowerCase().includes(q))
       );
     }
 
@@ -505,7 +515,7 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
       return;
     }
 
-    const { fullName, phoneRaw, email, city, targetCategory, consentStatus } = req.body || {};
+    const { fullName, phoneRaw, email, city, targetCategory, consentStatus, tags, assignedOwnerId, leadStatus } = req.body || {};
     const nextFullName = fullName !== undefined ? (fullName ? String(fullName).trim() : null) : contact.fullName;
     const nextPhoneRaw = phoneRaw !== undefined ? String(phoneRaw).trim() : contact.phoneRaw;
     const nextEmail = email !== undefined ? (email ? String(email).trim() : null) : contact.email;
@@ -532,6 +542,11 @@ export function createApiApp(options: { io?: SocketIOServer } = {}): Express {
     contact.emailValid = validation.emailValid;
     if (city !== undefined) contact.city = city ? String(city).trim() : null;
     if (targetCategory !== undefined) contact.targetCategory = targetCategory || 'GENERAL';
+    if (Array.isArray(tags)) contact.tags = tags.map((t) => String(t).trim()).filter(Boolean);
+    if (assignedOwnerId !== undefined) contact.assignedOwnerId = assignedOwnerId || null;
+    if (leadStatus === 'NEW' || leadStatus === 'QUALIFIED' || leadStatus === 'CONTACTED' || leadStatus === 'CONVERTED' || leadStatus === 'LOST') {
+      contact.leadStatus = leadStatus;
+    }
     contact.formatStatus = validation.phone.valid ? 'VALID' : 'INVALID';
     contact.qualityIssues = [...validation.issues];
     if (!isSuppressed && (consentStatus === 'VERIFIED' || consentStatus === 'MISSING' || consentStatus === 'UNDER_REVIEW')) {

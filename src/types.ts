@@ -4,15 +4,20 @@ export type PublicPage = 'product' | 'pricing' | 'about' | 'policies';
 
 export type NavSection =
   | 'overview'
+  | 'inbox'
+  | 'chatbot'
+  | 'ai'
+  | 'catalog'
+  | 'leads'
+  | 'appointments'
   | 'contacts'
-  | 'consent'
-  | 'templates'
+  | 'followups'
   | 'campaigns'
   | 'bulk-sender'
-  | 'inbox'
+  | 'templates'
   | 'automation'
   | 'analytics'
-  | 'ai'
+  | 'consent'
   | 'whatsapp'
   | 'billing';
 
@@ -96,6 +101,10 @@ export interface ContactItem {
   whatsappEligibility: 'UNKNOWN' | 'ELIGIBLE_OBSERVED' | 'DELIVERY_FAILED';
   consentStatus: 'VERIFIED' | 'MISSING' | 'WITHDRAWN' | 'UNDER_REVIEW';
   isSuppressed: boolean;
+  tags?: string[];
+  assignedOwnerId?: string | null;
+  leadStatus?: 'NEW' | 'QUALIFIED' | 'CONTACTED' | 'CONVERTED' | 'LOST';
+  lastInboundAt?: string | null;
   qualityIssues: string[];
   createdAt: string;
   updatedAt: string;
@@ -253,3 +262,301 @@ export interface WhatsAppAccountItem {
   lastError: string | null;
   maskedToken: string;
 }
+
+// ── Sales Automation Modules (Modules 1-5) ──────────────────────────────────
+
+export interface DaySchedule {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+
+export interface ChatbotConfig {
+  id: string;
+  workspace_id: string;
+  enabled: boolean;
+  welcome_message: string;
+  away_message: string;
+  fallback_response: string;
+  ai_instructions: string;
+  supported_languages: string[];
+  operating_hours: {
+    timezone: string;
+    always_open: boolean;
+    schedule: Record<string, DaySchedule>;
+  };
+  handover_enabled: boolean;
+  handover_keywords: string[];
+  handover_after_fallbacks: number;
+  handover_message: string;
+  handover_notification_email: string | null;
+  business_address: string | null;
+  google_maps_url: string | null;
+  website_url: string | null;
+  social_links: Record<string, string>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatbotSimulateResponse {
+  reply: string;
+  language_detected: 'en' | 'hi' | 'hinglish';
+  within_operating_hours: boolean;
+  escalate_to_human: boolean;
+  matched_sources: string[];
+  used_fallback: boolean;
+  fallback_count: number;
+  model_used: string;
+}
+
+export interface CatalogItem {
+  id: string;
+  workspace_id: string;
+  item_type: 'PRODUCT' | 'SERVICE';
+  category: string;
+  name: string;
+  description: string;
+  price_amount: number | null;
+  currency: string;
+  image_urls: string[];
+  brochure_url: string | null;
+  brochure_filename: string | null;
+  interactive_button_text: string;
+  sort_order: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CatalogListResponse {
+  items: CatalogItem[];
+  categories: string[];
+  total: number;
+}
+
+export interface CatalogPreviewResponse {
+  profile: {
+    business_name: string;
+    business_address: string | null;
+    google_maps_url: string | null;
+    website_url: string | null;
+    social_links: Record<string, string>;
+  };
+  categories: string[];
+  items: CatalogItem[];
+  whatsapp_interactive_preview: Record<string, unknown>;
+}
+
+export interface QualificationQuestion {
+  id: string;
+  order: number;
+  field_key: string;
+  prompt: string;
+  input_type: 'TEXT' | 'BUTTON' | 'LIST' | 'CHOICE';
+  options: string[];
+  required: boolean;
+}
+
+export interface LeadScoringRules {
+  require_timeline_or_intent_for_hot: boolean;
+  min_answered_for_hot: number;
+  max_budget_only_score: number;
+  completion_bonus: number;
+  timeline_weights: Record<string, number>;
+  high_intent_keywords: string[];
+  intent_keyword_bonus: number;
+  requirement_clarity_weight: number;
+  contact_time_weight: number;
+  budget_weight: number;
+}
+
+export interface LeadQualificationFlow {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  is_active: boolean;
+  is_default: boolean;
+  questions: QualificationQuestion[];
+  scoring_rules: LeadScoringRules;
+  hot_threshold: number;
+  warm_threshold: number;
+  notify_sales_on_hot: boolean;
+  notify_emails: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LeadAnswer {
+  id: string;
+  workspace_id: string;
+  flow_id: string;
+  contact_id: string;
+  conversation_id: string | null;
+  question_key: string;
+  question_text: string;
+  input_type: string;
+  answer_text: string;
+  answer_metadata: Record<string, unknown>;
+  answered_at: string;
+}
+
+export interface LeadScore {
+  id: string;
+  workspace_id: string;
+  contact_id: string;
+  flow_id: string | null;
+  conversation_id: string | null;
+  score: number;
+  classification: 'HOT' | 'WARM' | 'COLD';
+  completion_status: 'COMPLETE' | 'INCOMPLETE' | 'MANUAL';
+  answered_count: number;
+  total_questions: number;
+  manual_status: 'NEW' | 'QUALIFIED' | 'CONTACTED' | 'CONVERTED' | 'LOST';
+  is_manual_override: boolean;
+  score_breakdown: Record<string, unknown>;
+  assigned_sales_user_id: string | null;
+  sales_notified_at: string | null;
+  last_evaluated_at: string;
+  updated_at: string;
+}
+
+export interface LeadDetailItem {
+  lead: LeadScore;
+  contact_name: string | null;
+  contact_phone: string;
+  contact_email: string | null;
+  contact_tags: string[];
+  answers: LeadAnswer[];
+}
+
+export interface LeadListResponse {
+  items: LeadDetailItem[];
+  total: number;
+  counts: {
+    hot: number;
+    warm: number;
+    cold: number;
+    incomplete: number;
+  };
+}
+
+export interface AppointmentAvailability {
+  id: string;
+  workspace_id: string;
+  day_of_week: number;
+  start_time: string;
+  end_time: string;
+  slot_duration_minutes: number;
+  buffer_minutes: number;
+  max_bookings_per_slot: number;
+  allowed_types: Array<'DEMO' | 'CONSULTATION' | 'SITE_VISIT'>;
+  is_active: boolean;
+}
+
+export interface AvailableSlot {
+  start_time: string;
+  end_time: string;
+  remaining_capacity: number;
+  is_available: boolean;
+}
+
+export interface AvailableSlotsResponse {
+  scheduled_date: string;
+  timezone: string;
+  slots: AvailableSlot[];
+}
+
+export interface AppointmentItem {
+  id: string;
+  workspace_id: string;
+  contact_id: string | null;
+  conversation_id: string | null;
+  assigned_staff_id: string | null;
+  assigned_staff_name: string | null;
+  customer_name: string;
+  customer_phone: string;
+  appointment_type: 'DEMO' | 'CONSULTATION' | 'SITE_VISIT';
+  purpose: string;
+  scheduled_date: string;
+  start_time: string;
+  end_time: string;
+  timezone: string;
+  status: 'CONFIRMED' | 'RESCHEDULED' | 'CANCELLED' | 'COMPLETED' | 'NO_SHOW';
+  booking_source: 'WHATSAPP' | 'DASHBOARD';
+  confirmation_sent_at: string | null;
+  reminder_sent_at: string | null;
+  staff_notified_at: string | null;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AppointmentListResponse {
+  items: AppointmentItem[];
+  total: number;
+}
+
+export interface FollowUpStep {
+  step_order: number;
+  delay_hours: number;
+  message_body: string;
+  template_id: string | null;
+  template_name: string | null;
+  use_template_outside_24h: boolean;
+}
+
+export interface FollowUpSequenceItem {
+  id: string;
+  workspace_id: string;
+  name: string;
+  description: string;
+  trigger_event: string;
+  target_segment: string;
+  steps: FollowUpStep[];
+  respect_24h_window: boolean;
+  require_opt_in_outside_window: boolean;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FollowUpTaskItem {
+  id: string;
+  workspace_id: string;
+  sequence_id: string | null;
+  contact_id: string;
+  contact_name: string | null;
+  contact_phone: string | null;
+  assigned_user_id: string | null;
+  template_id: string | null;
+  title: string;
+  step_order: number;
+  status: 'PENDING' | 'SENT' | 'COMPLETED' | 'CANCELLED' | 'SKIPPED_SUPPRESSED' | 'SKIPPED_NO_CONSENT' | 'FAILED';
+  due_at: string;
+  completed_at: string | null;
+  message_body: string;
+  delivery_mode: string;
+  error_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FollowUpTaskListResponse {
+  items: FollowUpTaskItem[];
+  total: number;
+  counts: {
+    pending: number;
+    sent: number;
+    completed: number;
+    skipped: number;
+  };
+}
+
+export interface ReengagementLaunchResponse {
+  queued_count: number;
+  skipped_suppressed_count: number;
+  skipped_no_consent_count: number;
+  tasks: FollowUpTaskItem[];
+}
+

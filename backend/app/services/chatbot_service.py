@@ -239,9 +239,9 @@ class ChatbotService:
         lower_msg = (customer_message or "").lower().strip()
 
         # Check explicit handover keywords
-        handover_keywords = [str(k).lower() for k in (config.handover_keywords or [])]
+        handover_keywords = [str(k).strip().lower() for k in (config.handover_keywords or []) if str(k).strip()]
         explicit_handover = config.handover_enabled and any(
-            kw and kw in lower_msg for kw in handover_keywords
+            re.search(rf"\b{re.escape(kw)}\b", lower_msg) for kw in handover_keywords
         )
         if explicit_handover:
             return {

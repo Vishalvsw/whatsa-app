@@ -108,8 +108,9 @@ export async function runMvpCampaignAssistant(params: {
 
   const gemini = await getGeminiSdk();
   if (gemini) {
-    const { ai, Type } = gemini;
-    const systemInstruction = `You are the VSW AI WhatsApp Campaign Assistant.
+    try {
+      const { ai, Type } = gemini;
+      const systemInstruction = `You are the VSW AI WhatsApp Campaign Assistant.
 STRICT RULES:
 1. Cite ONLY the real JSON metrics provided. Never invent delivery numbers or consent.
 2. You prepare drafts for human review—never claim a campaign was launched.
@@ -118,52 +119,55 @@ STRICT RULES:
 Real Metrics:
 ${JSON.stringify(metrics, null, 2)}`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Language: ${lang}. Tone: ${tone}. Request: ${prompt}`,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            reply: { type: Type.STRING },
-            includeDraftTemplate: { type: Type.BOOLEAN },
-            templateName: { type: Type.STRING },
-            category: { type: Type.STRING },
-            bodyText: { type: Type.STRING },
-            footerText: { type: Type.STRING },
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Language: ${lang}. Tone: ${tone}. Request: ${prompt}`,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: { type: Type.STRING },
+              includeDraftTemplate: { type: Type.BOOLEAN },
+              templateName: { type: Type.STRING },
+              category: { type: Type.STRING },
+              bodyText: { type: Type.STRING },
+              footerText: { type: Type.STRING },
+            },
+            required: ['reply', 'includeDraftTemplate'],
           },
-          required: ['reply', 'includeDraftTemplate'],
         },
-      },
-    });
+      });
 
-    const parsed = JSON.parse(response.text || '{}') as {
-      reply?: string;
-      includeDraftTemplate?: boolean;
-      templateName?: string;
-      category?: string;
-      bodyText?: string;
-      footerText?: string;
-    };
+      const parsed = JSON.parse(response.text || '{}') as {
+        reply?: string;
+        includeDraftTemplate?: boolean;
+        templateName?: string;
+        category?: string;
+        bodyText?: string;
+        footerText?: string;
+      };
 
-    const suggestedTemplate =
-      parsed.includeDraftTemplate && parsed.bodyText
-        ? {
-            name: parsed.templateName || `ai_draft_${lang}`,
-            language: lang,
-            category: parsed.category === 'UTILITY' ? 'UTILITY' : 'MARKETING',
-            bodyText: parsed.bodyText,
-            footerText: parsed.footerText || 'Reply STOP anytime to opt out.',
-          }
-        : null;
+      const suggestedTemplate =
+        parsed.includeDraftTemplate && parsed.bodyText
+          ? {
+              name: parsed.templateName || `ai_draft_${lang}`,
+              language: lang,
+              category: parsed.category === 'UTILITY' ? 'UTILITY' : 'MARKETING',
+              bodyText: parsed.bodyText,
+              footerText: parsed.footerText || 'Reply STOP anytime to opt out.',
+            }
+          : null;
 
-    return {
-      reply: parsed.reply || 'Done.',
-      suggestedTemplate,
-      modelUsed: 'gemini-4-hydrogen',
-    };
+      return {
+        reply: parsed.reply || 'Done.',
+        suggestedTemplate,
+        modelUsed: 'gemini-4-hydrogen',
+      };
+    } catch {
+      // Fall through cleanly to deterministic grounded template when Gemini is temporarily unavailable
+    }
   }
 
   // Deterministic fallback when GEMINI_API_KEY is unset
@@ -245,24 +249,28 @@ export async function runMvpSupportReply(params: {
 
   const gemini = await getGeminiSdk();
   if (gemini) {
-    const { ai } = gemini;
-    const promptWithHistory = historyTranscript
-      ? `Recent conversation:\n${historyTranscript}\n\nLatest customer message:\n${msg}`
-      : msg;
+    try {
+      const { ai } = gemini;
+      const promptWithHistory = historyTranscript
+        ? `Recent conversation:\n${historyTranscript}\n\nLatest customer message:\n${msg}`
+        : msg;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: promptWithHistory,
-      config: {
-        systemInstruction: `Answer the customer concisely using ONLY these approved business facts. Never invent prices or policies:\n${kbContext}`,
-      },
-    });
-    return {
-      reply: response.text || matched[0].contentText,
-      escalateToHuman: false,
-      matchedDocuments: matched.map((d) => d.title),
-      modelUsed: 'gemini-4-hydrogen',
-    };
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: promptWithHistory,
+        config: {
+          systemInstruction: `Answer the customer concisely using ONLY these approved business facts. Never invent prices or policies:\n${kbContext}`,
+        },
+      });
+      return {
+        reply: response.text || matched[0].contentText,
+        escalateToHuman: false,
+        matchedDocuments: matched.map((d) => d.title),
+        modelUsed: 'gemini-4-hydrogen',
+      };
+    } catch {
+      // Fall through cleanly to deterministic grounded response when Gemini returns 503/429
+    }
   }
 
   return {

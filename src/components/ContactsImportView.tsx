@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  Edit2,
   FileSpreadsheet,
   Plus,
   Search,
@@ -14,6 +15,15 @@ import { TARGET_CAMPAIGN_CATEGORIES, getTargetCategoryLabel } from '../../packag
 import type { BusinessType } from '../../packages/types/index.ts';
 import { apiFetch } from '../lib/api';
 import type { ContactItem, ImportInspectResponse, ImportJobItem } from '../types';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
 
 const SAMPLE_CSV = `customer_name,mobile,email,city,source
 Aarav Sharma,9845099881,aarav.s@example.in,Bengaluru,website_form
@@ -35,7 +45,20 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
   const [formatFilter, setFormatFilter] = useState('ALL');
   const [consentFilter, setConsentFilter] = useState('ALL');
   const [suppressedFilter, setSuppressedFilter] = useState('ALL');
+  const [leadStatusFilter, setLeadStatusFilter] = useState('ALL');
   const [showAdd, setShowAdd] = useState(false);
+
+  // Edit / Delete CRM modals
+  const [editingContact, setEditingContact] = useState<ContactItem | null>(null);
+  const [editFullName, setEditFullName] = useState('');
+  const [editPhoneRaw, setEditPhoneRaw] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editLeadStatus, setEditLeadStatus] = useState<'NEW' | 'QUALIFIED' | 'CONTACTED' | 'CONVERTED' | 'LOST'>('NEW');
+  const [editOwner, setEditOwner] = useState('');
+  const [editTagsText, setEditTagsText] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ContactItem | null>(null);
 
   const [fullName, setFullName] = useState('');
   const [phoneRaw, setPhoneRaw] = useState('');
@@ -65,6 +88,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
         formatStatus: formatFilter,
         consentStatus: consentFilter,
         isSuppressed: suppressedFilter,
+        leadStatus: leadStatusFilter,
       });
       const res = await apiFetch<{ items: ContactItem[]; total: number }>(`/api/v1/contacts?${qs.toString()}`);
       setContacts(res.items);
@@ -87,7 +111,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
 
   useEffect(() => {
     loadContacts();
-  }, [categoryFilter, formatFilter, consentFilter, suppressedFilter]);
+  }, [categoryFilter, formatFilter, consentFilter, suppressedFilter, leadStatusFilter]);
 
   useEffect(() => {
     loadJobs();
@@ -119,9 +143,53 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
     }
   }
 
-  async function handleDelete(id: string) {
+  function openEditModal(c: ContactItem) {
+    setEditingContact(c);
+    setEditFullName(c.fullName || '');
+    setEditPhoneRaw(c.phoneE164 || c.phoneRaw);
+    setEditEmail(c.email || '');
+    setEditCity(c.city || '');
+    setEditLeadStatus(c.leadStatus || 'NEW');
+    setEditOwner(c.assignedOwnerId || '');
+    setEditTagsText((c.tags || []).join(', '));
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingContact) return;
+    setSavingEdit(true);
     try {
-      await apiFetch(`/api/v1/contacts/${id}`, { method: 'DELETE' });
+      const tags = editTagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      await apiFetch(`/api/v1/contacts/${editingContact.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          fullName: editFullName,
+          phoneRaw: editPhoneRaw,
+          email: editEmail,
+          city: editCity,
+          leadStatus: editLeadStatus,
+          assignedOwnerId: editOwner.trim() || null,
+          tags,
+        }),
+      });
+      setEditingContact(null);
+      onNotify('Contact CRM details updated.');
+      loadContacts();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to update contact');
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    try {
+      await apiFetch(`/api/v1/contacts/${deleteTarget.id}`, { method: 'DELETE' });
+      setDeleteTarget(null);
       onNotify('Contact removed.');
       loadContacts();
     } catch (err) {
@@ -285,7 +353,7 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && loadContacts()}
-                  placeholder="Search name, phone, email, or city..."
+                  placeholder="Search name, phone, email, city, or tags..."
                   className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
               </div>
@@ -300,6 +368,18 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                     {cat.label}
                   </option>
                 ))}
+              </select>
+              <select
+                value={leadStatusFilter}
+                onChange={(e) => setLeadStatusFilter(e.target.value)}
+                className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="ALL">Stage: All</option>
+                <option value="NEW">New</option>
+                <option value="QUALIFIED">Qualified</option>
+                <option value="CONTACTED">Contacted</option>
+                <option value="CONVERTED">Converted</option>
+                <option value="LOST">Lost</option>
               </select>
               <select
                 value={formatFilter}
@@ -439,11 +519,11 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 text-xs font-medium text-slate-500 bg-slate-50">
-                      <th className="py-2.5 px-4">Contact</th>
-                      <th className="py-2.5 px-4">Category</th>
+                      <th className="py-2.5 px-4">Contact &amp; Tags</th>
+                      <th className="py-2.5 px-4">Stage &amp; Owner</th>
                       <th className="py-2.5 px-4">Phone (E.164)</th>
-                      <th className="py-2.5 px-4">Format & Dup</th>
-                      <th className="py-2.5 px-4">Consent & Suppression</th>
+                      <th className="py-2.5 px-4">Format &amp; Dup</th>
+                      <th className="py-2.5 px-4">Consent &amp; Suppression</th>
                       <th className="py-2.5 px-4">City</th>
                       <th className="py-2.5 px-4 text-right">Actions</th>
                     </tr>
@@ -453,12 +533,22 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                       <tr key={c.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4">
                           <div className="font-medium text-slate-900">{c.fullName || 'Unnamed Contact'}</div>
-                          <div className="text-xs text-slate-500">{c.email || c.source}</div>
+                          <div className="text-xs text-slate-500">
+                            {c.email || c.source} · {getTargetCategoryLabel(c.targetCategory)}
+                          </div>
+                          {c.tags && c.tags.length > 0 && (
+                            <div className="text-[11px] text-emerald-700 mt-0.5 font-mono">
+                              Tags: {c.tags.join(', ')}
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-xs">
-                          <span className="px-2 py-0.5 bg-slate-100 text-slate-700 rounded font-medium">
-                            {getTargetCategoryLabel(c.targetCategory)}
-                          </span>
+                          <div className="font-semibold text-slate-900">
+                            {(c.leadStatus || 'NEW').replace(/_/g, ' ')}
+                          </div>
+                          <div className="text-slate-500 mt-0.5">
+                            Owner: {c.assignedOwnerId || 'Unassigned'}
+                          </div>
                         </td>
                         <td className="py-3 px-4 font-mono text-xs tabular-nums">
                           <div className="text-slate-900">{c.phoneE164 || c.phoneRaw}</div>
@@ -486,10 +576,18 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
                           </div>
                         </td>
                         <td className="py-3 px-4 text-xs text-slate-600">{c.city || '—'}</td>
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => handleDelete(c.id)}
+                            onClick={() => openEditModal(c)}
+                            title="Edit CRM tags, stage & owner"
+                            className="p-1.5 text-slate-400 hover:text-slate-900 rounded mr-1"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(c)}
                             title="Delete contact"
                             className="p-1.5 text-slate-400 hover:text-red-600 rounded"
                           >
@@ -828,6 +926,128 @@ export function ContactsImportView({ onNotify }: { onNotify: (msg: string) => vo
           </div>
         </div>
       )}
+
+      {/* Edit Contact CRM Modal */}
+      <Dialog open={Boolean(editingContact)} onOpenChange={(o) => !o && setEditingContact(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Contact CRM Details</DialogTitle>
+            <DialogDescription>
+              Update contact details, segmentation tags, lead stage, and assigned sales owner.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveEdit} className="space-y-3 py-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Full Name</label>
+                <input
+                  type="text"
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Phone</label>
+                <input
+                  type="text"
+                  required
+                  value={editPhoneRaw}
+                  onChange={(e) => setEditPhoneRaw(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
+                <input
+                  type="email"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">City</label>
+                <input
+                  type="text"
+                  value={editCity}
+                  onChange={(e) => setEditCity(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Lead Stage</label>
+                <select
+                  value={editLeadStatus}
+                  onChange={(e) => setEditLeadStatus(e.target.value as typeof editLeadStatus)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="NEW">New</option>
+                  <option value="QUALIFIED">Qualified</option>
+                  <option value="CONTACTED">Contacted</option>
+                  <option value="CONVERTED">Converted</option>
+                  <option value="LOST">Lost</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Assigned Sales Owner</label>
+                <input
+                  type="text"
+                  value={editOwner}
+                  onChange={(e) => setEditOwner(e.target.value)}
+                  placeholder="e.g. Rahul Sharma"
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Segmentation Tags (comma-separated)
+              </label>
+              <input
+                type="text"
+                value={editTagsText}
+                onChange={(e) => setEditTagsText(e.target.value)}
+                placeholder="e.g. demo-requested, high-budget, bengaluru"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setEditingContact(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingEdit}
+                className="bg-[#16a34a] hover:bg-[#15803d] text-white"
+              >
+                {savingEdit ? 'Saving...' : 'Save Changes'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Contact Confirmation Dialog */}
+      <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove Contact</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to remove{' '}
+              <strong>{deleteTarget?.fullName || deleteTarget?.phoneE164 || deleteTarget?.phoneRaw}</strong> from your active CRM directory?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" onClick={handleConfirmDelete}>
+              Remove Contact
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

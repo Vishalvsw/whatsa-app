@@ -12,12 +12,17 @@ import {
 } from 'recharts';
 import {
   Bot,
+  CalendarCheck,
   CheckCircle2,
+  Clock,
   Download,
+  Flame,
   GitBranch,
+  ListChecks,
   MessageSquare,
   Send,
   ShieldCheck,
+  TrendingUp,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -46,6 +51,22 @@ interface DailyTrendPoint {
   sent: number;
   delivered: number;
   read: number;
+}
+
+interface SalesPipelineAnalytics {
+  totalIncomingEnquiries: number;
+  aiResponses: number;
+  humanHandledConversations: number;
+  leadsCaptured: number;
+  hotLeads: number;
+  warmLeads: number;
+  coldLeads: number;
+  incompleteEnquiries: number;
+  appointmentsBooked: number;
+  followupsPending: number;
+  followupsCompleted: number;
+  leadConversionRatePct: number;
+  avgResponseTimeSeconds: number;
 }
 
 interface WorkspaceAnalyticsResponse {
@@ -83,6 +104,22 @@ interface WorkspaceAnalyticsResponse {
     balance: number;
     totalSpent: number;
   };
+  salesPipeline?: SalesPipelineAnalytics;
+  sales_pipeline?: {
+    total_incoming_enquiries: number;
+    ai_responses: number;
+    human_handled_conversations: number;
+    leads_captured: number;
+    hot_leads: number;
+    warm_leads: number;
+    cold_leads: number;
+    incomplete_enquiries: number;
+    appointments_booked: number;
+    followups_pending: number;
+    followups_completed: number;
+    lead_conversion_rate_pct: number;
+    avg_response_time_seconds: number;
+  };
   categoryBreakdown: CategoryAnalyticsRow[];
   dailyTrend: DailyTrendPoint[];
 }
@@ -112,6 +149,43 @@ export function AnalyticsPage() {
     return windowDays === 7 ? data.dailyTrend.slice(-7) : data.dailyTrend;
   }, [data, windowDays]);
 
+  const pipeline: SalesPipelineAnalytics = useMemo(() => {
+    if (data?.salesPipeline) return data.salesPipeline;
+    const sp = data?.sales_pipeline;
+    if (sp) {
+      return {
+        totalIncomingEnquiries: sp.total_incoming_enquiries,
+        aiResponses: sp.ai_responses,
+        humanHandledConversations: sp.human_handled_conversations,
+        leadsCaptured: sp.leads_captured,
+        hotLeads: sp.hot_leads,
+        warmLeads: sp.warm_leads,
+        coldLeads: sp.cold_leads,
+        incompleteEnquiries: sp.incomplete_enquiries,
+        appointmentsBooked: sp.appointments_booked,
+        followupsPending: sp.followups_pending,
+        followupsCompleted: sp.followups_completed,
+        leadConversionRatePct: sp.lead_conversion_rate_pct,
+        avgResponseTimeSeconds: sp.avg_response_time_seconds,
+      };
+    }
+    return {
+      totalIncomingEnquiries: 0,
+      aiResponses: data?.inbox.aiReplyMessages || 0,
+      humanHandledConversations: (data?.inbox.humanActiveCount || 0) + (data?.inbox.needsHumanCount || 0),
+      leadsCaptured: 0,
+      hotLeads: 0,
+      warmLeads: 0,
+      coldLeads: 0,
+      incompleteEnquiries: 0,
+      appointmentsBooked: 0,
+      followupsPending: 0,
+      followupsCompleted: 0,
+      leadConversionRatePct: 0,
+      avgResponseTimeSeconds: 0,
+    };
+  }, [data]);
+
   function handleExportCsv() {
     if (!data) return;
     const headers = [
@@ -134,7 +208,24 @@ export function AnalyticsPage() {
       row.read,
       row.readRatePct,
     ]);
-    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const pipelineSummaryRows = [
+      '',
+      'Sales Pipeline Metric,Value',
+      `Incoming Enquiries,${pipeline.totalIncomingEnquiries}`,
+      `AI Responses,${pipeline.aiResponses}`,
+      `Human-Handled Conversations,${pipeline.humanHandledConversations}`,
+      `Leads Captured,${pipeline.leadsCaptured}`,
+      `Hot Leads,${pipeline.hotLeads}`,
+      `Warm Leads,${pipeline.warmLeads}`,
+      `Cold Leads,${pipeline.coldLeads}`,
+      `Incomplete Enquiries,${pipeline.incompleteEnquiries}`,
+      `Appointments Booked,${pipeline.appointmentsBooked}`,
+      `Follow-Ups Pending,${pipeline.followupsPending}`,
+      `Follow-Ups Completed,${pipeline.followupsCompleted}`,
+      `Lead Conversion Rate (%),${pipeline.leadConversionRatePct}`,
+      `Avg First Response Time (s),${pipeline.avgResponseTimeSeconds}`,
+    ];
+    const csv = [headers.join(','), ...rows.map((r) => r.join(',')), ...pipelineSummaryRows].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -251,6 +342,95 @@ export function AnalyticsPage() {
           </div>
         </div>
       </div>
+
+      {/* Phase 8: AI Sales, Lead Qualification, Booking & Follow-up Pipeline */}
+      <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              AI Sales, Lead Qualification &amp; Booking Pipeline
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Live funnel metrics calculated directly from inbound WhatsApp enquiries, qualified leads, appointments, and follow-up executions.
+            </p>
+          </div>
+          <div className="text-xs font-mono text-slate-600 tabular-nums">
+            Avg Response Time: <span className="font-semibold text-slate-900">{pipeline.avgResponseTimeSeconds}s</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200/70">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Incoming Enquiries</span>
+              <MessageSquare className="w-4 h-4 text-slate-600" />
+            </div>
+            <div className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
+              {pipeline.totalIncomingEnquiries.toLocaleString()}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+              {pipeline.aiResponses} AI · {pipeline.humanHandledConversations} human-handled
+            </div>
+          </div>
+
+          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200/70">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Leads Captured</span>
+              <Flame className="w-4 h-4 text-rose-600" />
+            </div>
+            <div className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
+              {pipeline.leadsCaptured.toLocaleString()}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-600 tabular-nums">
+              <span className="text-rose-700 font-medium">{pipeline.hotLeads} Hot</span>
+              {' · '}
+              <span className="text-amber-700 font-medium">{pipeline.warmLeads} Warm</span>
+              {' · '}
+              <span>{pipeline.coldLeads} Cold</span>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200/70">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Lead Conversion</span>
+              <TrendingUp className="w-4 h-4 text-emerald-600" />
+            </div>
+            <div className="mt-2 font-mono text-xl font-bold text-emerald-700 tabular-nums">
+              {pipeline.leadConversionRatePct}%
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+              {pipeline.incompleteEnquiries} incomplete enquiries
+            </div>
+          </div>
+
+          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200/70">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Appointments Booked</span>
+              <CalendarCheck className="w-4 h-4 text-blue-600" />
+            </div>
+            <div className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
+              {pipeline.appointmentsBooked.toLocaleString()}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500">
+              Demos, consultations &amp; site visits
+            </div>
+          </div>
+
+          <div className="p-4 rounded-lg bg-slate-50 border border-slate-200/70">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Follow-Up Queue</span>
+              <ListChecks className="w-4 h-4 text-violet-600" />
+            </div>
+            <div className="mt-2 font-mono text-xl font-bold text-slate-900 tabular-nums">
+              {pipeline.followupsCompleted.toLocaleString()} done
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 tabular-nums flex items-center gap-1">
+              <Clock className="w-3 h-3 text-slate-400" />
+              <span>{pipeline.followupsPending} pending reminders</span>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Daily Delivery & Read Funnel Chart */}
       <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">

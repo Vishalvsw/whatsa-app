@@ -5,7 +5,10 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  BookOpen,
+  Bot,
   Building2,
+  Calendar,
   Check,
   ChevronDown,
   ChevronsLeft,
@@ -20,9 +23,12 @@ import {
   MoreHorizontal,
   Plug,
   Plus,
+  Repeat,
   Search,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
+  Target,
   User as UserIcon,
   Users,
   X,
@@ -51,26 +57,31 @@ interface NavItem {
   to: string;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
-  section: 'top' | 'campaigns' | 'whatsapp' | 'account';
+  section: 'top' | 'sales' | 'campaigns' | 'whatsapp' | 'account';
   matchFn?: (pathname: string, search: string) => boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/app/overview', label: 'Dashboard', icon: LayoutGrid, section: 'top' },
+  { to: '/app/overview', label: 'Overview', icon: LayoutGrid, section: 'top' },
+  { to: '/app/inbox', label: 'WhatsApp Inbox', icon: MessageSquare, section: 'top' },
+  { to: '/app/chatbot', label: 'AI Chatbot', icon: Bot, section: 'sales' },
+  { to: '/app/ai', label: 'Knowledge Base', icon: BookOpen, section: 'sales' },
+  { to: '/app/catalog', label: 'Business Catalog', icon: ShoppingBag, section: 'sales' },
+  { to: '/app/leads', label: 'Lead Management', icon: Target, section: 'sales' },
+  { to: '/app/appointments', label: 'Appointment Booking', icon: Calendar, section: 'sales' },
+  { to: '/app/contacts', label: 'Contacts / CRM', icon: Users, section: 'sales' },
+  { to: '/app/followups', label: 'Follow-up Automation', icon: Repeat, section: 'sales' },
+  { to: '/app/campaigns', label: 'Campaign Manager', icon: ListChecks, section: 'campaigns' },
   { to: '/app/bulk-sender', label: 'New Campaign', icon: Plus, section: 'campaigns' },
-  { to: '/app/campaigns', label: 'Campaigns', icon: ListChecks, section: 'campaigns' },
   { to: '/app/templates', label: 'Templates', icon: FileText, section: 'campaigns' },
-  { to: '/app/contacts', label: 'Contacts', icon: Users, section: 'campaigns' },
   { to: '/app/analytics', label: 'Analytics', icon: BarChart3, section: 'campaigns' },
-  { to: '/app/inbox', label: 'Live Inbox', icon: MessageSquare, section: 'whatsapp' },
-  { to: '/app/automation', label: 'Automations', icon: GitBranch, section: 'whatsapp' },
+  { to: '/app/automation', label: 'Automation Rules', icon: GitBranch, section: 'whatsapp' },
   { to: '/app/consent', label: 'Consent & Opt-Outs', icon: ShieldCheck, section: 'whatsapp' },
-  { to: '/app/whatsapp', label: 'WhatsApp Setup', icon: Plug, section: 'whatsapp' },
-  { to: '/app/ai', label: 'AI Assistant', icon: Sparkles, section: 'whatsapp' },
+  { to: '/app/whatsapp', label: 'WhatsApp Integration', icon: Plug, section: 'whatsapp' },
   { to: '/app/billing', label: 'Credit Balance', icon: CreditCard, section: 'account' },
   {
     to: '/app/settings/workspace',
-    label: 'Profile',
+    label: 'Settings',
     icon: UserIcon,
     section: 'account',
     matchFn: (pathname, search) =>
@@ -205,7 +216,8 @@ export function DashboardLayout() {
   ) => (
     <div className="space-y-4">
       {renderSection('top', null, isCollapsed, isTouchDrawer, onNavigate)}
-      {renderSection('campaigns', 'CAMPAIGNS', isCollapsed, isTouchDrawer, onNavigate)}
+      {renderSection('sales', 'AI SALES & CRM', isCollapsed, isTouchDrawer, onNavigate)}
+      {renderSection('campaigns', 'CAMPAIGNS & ANALYTICS', isCollapsed, isTouchDrawer, onNavigate)}
       {renderSection('whatsapp', 'WHATSAPP', isCollapsed, isTouchDrawer, onNavigate)}
       {renderSection('account', 'ACCOUNT', isCollapsed, isTouchDrawer, onNavigate)}
       {filteredNav.length === 0 && (

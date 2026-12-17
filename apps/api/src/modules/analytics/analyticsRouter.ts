@@ -73,6 +73,44 @@ analyticsRouter.get(
     const aiResolutionRatePct =
       totalOutboundReplies > 0 ? Math.round((aiReplyMessages / totalOutboundReplies) * 100) : 0;
 
+    // Sales Pipeline, Leads, Appointments & Follow-Ups KPIs (Phase 8)
+    const inboundEnquiries = conversations.reduce(
+      (sum, c) => sum + c.messages.filter((m) => m.direction === 'INBOUND').length,
+      0
+    );
+    const humanHandledConversations = conversations.filter(
+      (c) => c.status === 'HUMAN_ACTIVE' || c.status === 'NEEDS_HUMAN' || Boolean(c.assignedAgent)
+    ).length;
+
+    const leadScores = db.leadScores || [];
+    const leadsCaptured = leadScores.length;
+    const hotLeads = leadScores.filter((l) => l.classification === 'HOT').length;
+    const warmLeads = leadScores.filter((l) => l.classification === 'WARM').length;
+    const coldLeads = leadScores.filter((l) => l.classification === 'COLD').length;
+    const incompleteEnquiries = leadScores.filter((l) => l.completion_status === 'INCOMPLETE').length;
+    const convertedLeads = leadScores.filter((l) => l.manual_status === 'CONVERTED').length;
+    const leadConversionRatePct =
+      leadsCaptured > 0 ? Math.round((convertedLeads / leadsCaptured) * 1000) / 10 : 0;
+
+    const appointments = db.appointments || [];
+    const appointmentsBooked = appointments.filter(
+      (a) => a.status === 'CONFIRMED' || a.status === 'RESCHEDULED' || a.status === 'COMPLETED'
+    ).length;
+
+    const followupTasks = db.followUpTasks || [];
+    const followupsPending = followupTasks.filter((t) => t.status === 'PENDING').length;
+    const followupsCompleted = followupTasks.filter(
+      (t) => t.status === 'SENT' || t.status === 'COMPLETED'
+    ).length;
+
+    const respTimes = conversations
+      .map((c) => c.firstResponseSeconds)
+      .filter((sec): sec is number => typeof sec === 'number' && sec >= 0);
+    const avgResponseTimeSeconds =
+      respTimes.length > 0
+        ? Math.round((respTimes.reduce((s, n) => s + n, 0) / respTimes.length) * 10) / 10
+        : 0;
+
     // 14-day daily trend series
     const byDay = new Map<string, { sent: number; delivered: number; read: number }>();
     for (const c of db.campaigns) {
@@ -133,6 +171,21 @@ analyticsRouter.get(
       credits: {
         balance: db.creditBalance ?? Math.max(0, 1068 - totalAccepted),
         totalSpent: totalAccepted,
+      },
+      salesPipeline: {
+        totalIncomingEnquiries: inboundEnquiries,
+        aiResponses: aiReplyMessages,
+        humanHandledConversations,
+        leadsCaptured,
+        hotLeads,
+        warmLeads,
+        coldLeads,
+        incompleteEnquiries,
+        appointmentsBooked,
+        followupsPending,
+        followupsCompleted,
+        leadConversionRatePct,
+        avgResponseTimeSeconds,
       },
       categoryBreakdown,
       dailyTrend,

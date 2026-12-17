@@ -12,15 +12,24 @@ import {
   buildDefaultConversations,
 } from './seedDefaults';
 import type {
+  AppointmentAvailabilityRecord,
+  AppointmentRecord,
   AutomationRuleRecord,
   Campaign,
+  CatalogItemRecord,
+  ChatbotConfigRecord,
   Contact,
   ContactConsentRecord,
   ContactImport,
   EnterpriseInquiryRecord,
+  FollowUpSequenceRecord,
+  FollowUpTaskRecord,
   InboxConversationRecord,
   IntegrationCredential,
   KnowledgeDocument,
+  LeadQualificationAnswerRecord,
+  LeadQualificationFlowRecord,
+  LeadScoreRecord,
   SuppressionEntry,
   WhatsAppAccount,
   WhatsAppTemplate,
@@ -52,6 +61,15 @@ export interface VswMvpDatabase {
   conversations: InboxConversationRecord[];
   automations: AutomationRuleRecord[];
   enterpriseInquiries: EnterpriseInquiryRecord[];
+  chatbotConfig?: ChatbotConfigRecord;
+  catalogItems?: CatalogItemRecord[];
+  leadFlows?: LeadQualificationFlowRecord[];
+  leadAnswers?: LeadQualificationAnswerRecord[];
+  leadScores?: LeadScoreRecord[];
+  appointmentAvailability?: AppointmentAvailabilityRecord[];
+  appointments?: AppointmentRecord[];
+  followUpSequences?: FollowUpSequenceRecord[];
+  followUpTasks?: FollowUpTaskRecord[];
 }
 
 const DEFAULT_WORKSPACE_ID = 'ws_vsw_retail_hub';
@@ -79,6 +97,19 @@ function normalizeDatabaseShape(parsed: Partial<VswMvpDatabase>, fallbackName = 
       ? parsed.automations
       : buildDefaultAutomations(),
     enterpriseInquiries: Array.isArray(parsed.enterpriseInquiries) ? parsed.enterpriseInquiries : [],
+    chatbotConfig: parsed.chatbotConfig ? { ...base.chatbotConfig, ...parsed.chatbotConfig } : base.chatbotConfig,
+    catalogItems: Array.isArray(parsed.catalogItems) ? parsed.catalogItems : base.catalogItems,
+    leadFlows: Array.isArray(parsed.leadFlows) ? parsed.leadFlows : base.leadFlows,
+    leadAnswers: Array.isArray(parsed.leadAnswers) ? parsed.leadAnswers : base.leadAnswers,
+    leadScores: Array.isArray(parsed.leadScores) ? parsed.leadScores : base.leadScores,
+    appointmentAvailability: Array.isArray(parsed.appointmentAvailability)
+      ? parsed.appointmentAvailability
+      : base.appointmentAvailability,
+    appointments: Array.isArray(parsed.appointments) ? parsed.appointments : base.appointments,
+    followUpSequences: Array.isArray(parsed.followUpSequences)
+      ? parsed.followUpSequences
+      : base.followUpSequences,
+    followUpTasks: Array.isArray(parsed.followUpTasks) ? parsed.followUpTasks : base.followUpTasks,
   };
 }
 
@@ -183,6 +214,11 @@ export function saveDb(workspaceId?: string | null): void {
   if (!current) return;
   markStoreDirty(meta.storeKey);
   writeLocalJsonSafe(meta.fileName, JSON.stringify(current, null, 2));
+}
+
+export function listWorkspaceIds(): string[] {
+  const ids = new Set<string>([DEFAULT_WORKSPACE_ID, ...workspaceDbCache.keys()]);
+  return Array.from(ids);
 }
 
 export function uid(prefix: string): string {

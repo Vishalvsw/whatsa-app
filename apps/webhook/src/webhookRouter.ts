@@ -3,7 +3,7 @@ import { Router } from 'express';
 import type { Server as SocketIOServer } from 'socket.io';
 import { envConfig } from '../../api/src/config/env.ts';
 import { processInboundWhatsAppMessage } from '../../api/src/lib/whatsappGateway.ts';
-import { getDb, saveDb } from '../../../server/store';
+import { getDb, listWorkspaceIds, saveDb } from '../../../server/store';
 
 interface MetaWebhookPayload {
   entry?: Array<{
@@ -17,6 +17,11 @@ interface MetaWebhookPayload {
           type?: string;
           text?: { body?: string };
           button?: { text?: string };
+          interactive?: {
+            type?: string;
+            button_reply?: { id?: string; title?: string };
+            list_reply?: { id?: string; title?: string; description?: string };
+          };
         }>;
         statuses?: Array<{
           id?: string;
@@ -29,6 +34,18 @@ interface MetaWebhookPayload {
   }>;
 }
 
+function resolveWorkspaceForPhoneId(phoneNumberId?: string, queryWorkspaceId?: string): string {
+  if (phoneNumberId) {
+    for (const wsId of listWorkspaceIds()) {
+      const candidateDb = getDb(wsId);
+      if (candidateDb.whatsappAccount.phoneNumberId === phoneNumberId) {
+        return wsId;
+      }
+    }
+  }
+  return queryWorkspaceId || 'ws_vsw_retail_hub';
+}
+
 export function createWebhookRouter(io?: SocketIOServer) {
   const router = Router();
 
@@ -39,7 +56,7 @@ export function createWebhookRouter(io?: SocketIOServer) {
 
     if (!envConfig.metaWebhookVerifyToken) {
       res.status(503).json({
-        error: 'META_WEBHOOK_VERIFY_TOKEN is not configured yet (Phase 3 WhatsApp Cloud API setup).',
+        error: 'META_WEBHOOK_VERIFY_TOKEN is not configured yet.',
       });
       return;
     }
@@ -55,7 +72,7 @@ export function createWebhookRouter(io?: SocketIOServer) {
     const sigHeader = req.headers['x-hub-signature-256'];
     if (!envConfig.metaAppSecret) {
       res.status(503).json({
-        error: 'META_APP_SECRET is not configured yet (Phase 3 WhatsApp Cloud API setup).',
+        error: 'META_APP_SECRET is not configured yet.',
       });
       return;
     }
@@ -76,7 +93,7 @@ export function createWebhookRouter(io?: SocketIOServer) {
     }
 
     const payload = (req.body || {}) as MetaWebhookPayload;
-    const workspaceId =
+    const fallbackWorkspaceId =
       typeof req.query.workspaceId === 'string' && req.query.workspaceId.trim()
         ? req.query.workspaceId.trim()
         : 'ws_vsw_retail_hub';
@@ -89,6 +106,11 @@ export function createWebhookRouter(io?: SocketIOServer) {
         const value = change.value;
         if (!value) continue;
 
+        const workspaceId = resolveWorkspaceForPhoneId(
+          value.metadata?.phone_number_id,
+          fallbackWorkspaceId
+        );
+
         const contactNames = new Map<string, string>();
         for (const c of value.contacts || []) {
           if (c.wa_id && c.profile?.name) {
@@ -97,7 +119,13 @@ export function createWebhookRouter(io?: SocketIOServer) {
         }
 
         for (const msg of value.messages || []) {
-          const textBody = msg.text?.body || msg.button?.text;
+          const textBody =
+            msg.text?.body ||
+            msg.button?.text ||
+            msg.interactive?.button_reply?.title ||
+            msg.interactive?.list_reply?.title ||
+            msg.interactive?.button_reply?.id ||
+            msg.interactive?.list_reply?.id;
           if (!msg.from || !textBody) continue;
           const phoneRaw = msg.from.startsWith('+') ? msg.from : `+${msg.from}`;
           await processInboundWhatsAppMessage({
