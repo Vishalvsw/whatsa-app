@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import timedelta
+from typing import Any, Optional
 
 from fastapi import status
 from sqlalchemy.orm import Session
@@ -9,6 +10,7 @@ from app.models.base import utc_now
 from app.models.crm import AutomationRule, Conversation, Message
 from app.models.user import User
 from app.repositories.crm_repo import CrmRepository
+from app.repositories.sales_automation_repo import SalesAutomationRepository
 from app.repositories.workspace_repo import WorkspaceRepository
 from app.schemas.engagement import (
     AutomationAnalyticsOut,
@@ -23,6 +25,7 @@ from app.schemas.engagement import (
     InboxAnalyticsOut,
     InboxListResponse,
     MessageOut,
+    SalesPipelineAnalyticsOut,
     WorkspaceAnalyticsResponse,
 )
 
@@ -31,6 +34,7 @@ class EngagementService:
     def __init__(self, db: Session) -> None:
         self.db = db
         self.repo = CrmRepository(db)
+        self.sales_repo = SalesAutomationRepository(db)
         self.ws_repo = WorkspaceRepository(db)
 
     def _serialize_conversation(
@@ -46,6 +50,10 @@ class EngagementService:
             status=conv.status,
             assigned_agent=conv.assigned_agent,
             unread_count=conv.unread_count,
+            qualification_flow_id=conv.qualification_flow_id,
+            qualification_step=conv.qualification_step,
+            fallback_count=conv.fallback_count,
+            first_response_seconds=conv.first_response_seconds,
             last_message_at=conv.last_message_at,
             window_expires_at=conv.window_expires_at,
             messages=[MessageOut.model_validate(m) for m in messages],
@@ -105,6 +113,8 @@ class EngagementService:
         *,
         body: str,
         actor: User,
+        message_type: str = "TEXT",
+        interactive_payload: Optional[dict[str, Any]] = None,
     ) -> ConversationOut:
         conv = self.repo.get_conversation(workspace_id, conversation_id)
         if not conv:
@@ -125,6 +135,8 @@ class EngagementService:
             sender_type="AGENT",
             sender_name=actor.full_name,
             body=body.strip(),
+            message_type=message_type,
+            interactive_payload=interactive_payload,
             delivery_status="SENT",
             created_at=now,
         )
@@ -311,6 +323,39 @@ class EngagementService:
                 )
             )
 
+        lead_scores = self.sales_repo.list_lead_scores(workspace_id)
+        appointments = self.sales_repo.list_appointments(workspace_id)
+        followup_tasks = self.sales_repo.list_followup_tasks(workspace_id)
+
+        inbound_enquiries = sum(1 for m in msgs if m.direction == "INBOUND")
+        human_handled = sum(
+            1 for c in convs if c.status in {"HUMAN_ACTIVE", "NEEDS_HUMAN"} or bool(c.assigned_agent)
+        )
+        leads_captured = len(lead_scores)
+        hot_leads = sum(1 for ls in lead_scores if ls.classification == "HOT")
+        warm_leads = sum(1 for ls in lead_scores if ls.classification == "WARM")
+        cold_leads = sum(1 for ls in lead_scores if ls.classification == "COLD")
+        incomplete_enquiries = sum(
+            1 for ls in lead_scores if ls.completion_status == "INCOMPLETE"
+        )
+        converted_leads = sum(1 for ls in lead_scores if ls.manual_status == "CONVERTED")
+        appointments_booked = sum(
+            1 for a in appointments if a.status in {"CONFIRMED", "RESCHEDULED", "COMPLETED"}
+        )
+        followups_pending = sum(1 for t in followup_tasks if t.status == "PENDING")
+        followups_completed = sum(
+            1 for t in followup_tasks if t.status in {"SENT", "COMPLETED"}
+        )
+        conversion_rate = (
+            round((converted_leads / leads_captured) * 100, 1) if leads_captured > 0 else 0.0
+        )
+        resp_times = [
+            c.first_response_seconds
+            for c in convs
+            if c.first_response_seconds is not None and c.first_response_seconds >= 0
+        ]
+        avg_resp_sec = round(sum(resp_times) / len(resp_times), 1) if resp_times else 0.0
+
         return WorkspaceAnalyticsResponse(
             workspace_id=workspace_id,
             business_name=ws.name,
@@ -341,6 +386,21 @@ class EngagementService:
                 total_rules=len(rules),
                 enabled_rules=sum(1 for r in rules if r.enabled),
                 total_executions=sum(r.execution_count for r in rules),
+            ),
+            sales_pipeline=SalesPipelineAnalyticsOut(
+                total_incoming_enquiries=inbound_enquiries,
+                ai_responses=ai_replies,
+                human_handled_conversations=human_handled,
+                leads_captured=leads_captured,
+                hot_leads=hot_leads,
+                warm_leads=warm_leads,
+                cold_leads=cold_leads,
+                incomplete_enquiries=incomplete_enquiries,
+                appointments_booked=appointments_booked,
+                followups_pending=followups_pending,
+                followups_completed=followups_completed,
+                lead_conversion_rate_pct=conversion_rate,
+                avg_response_time_seconds=avg_resp_sec,
             ),
             category_breakdown=breakdown,
         )

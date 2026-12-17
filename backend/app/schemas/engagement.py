@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -21,6 +21,8 @@ class ConversationCreateRequest(BaseModel):
 
 class MessageSendRequest(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
+    message_type: str = Field(default="TEXT", max_length=24)
+    interactive_payload: Optional[dict[str, Any]] = None
 
 
 class ConversationStatusRequest(BaseModel):
@@ -36,6 +38,9 @@ class MessageOut(BaseModel):
     sender_type: str
     sender_name: str
     body: str
+    message_type: str = "TEXT"
+    interactive_payload: Optional[dict[str, Any]] = None
+    meta_message_id: Optional[str] = None
     delivery_status: str
     created_at: datetime
 
@@ -52,6 +57,10 @@ class ConversationOut(BaseModel):
     status: str
     assigned_agent: Optional[str] = None
     unread_count: int
+    qualification_flow_id: Optional[str] = None
+    qualification_step: int = 0
+    fallback_count: int = 0
+    first_response_seconds: Optional[int] = None
     last_message_at: datetime
     window_expires_at: datetime
     messages: list[MessageOut] = Field(default_factory=list)
@@ -150,10 +159,27 @@ class AutomationAnalyticsOut(BaseModel):
     total_executions: int
 
 
+class SalesPipelineAnalyticsOut(BaseModel):
+    total_incoming_enquiries: int = 0
+    ai_responses: int = 0
+    human_handled_conversations: int = 0
+    leads_captured: int = 0
+    hot_leads: int = 0
+    warm_leads: int = 0
+    cold_leads: int = 0
+    incomplete_enquiries: int = 0
+    appointments_booked: int = 0
+    followups_pending: int = 0
+    followups_completed: int = 0
+    lead_conversion_rate_pct: float = 0.0
+    avg_response_time_seconds: float = 0.0
+
+
 class WorkspaceAnalyticsResponse(BaseModel):
     workspace_id: str
     business_name: str
     funnel: FunnelAnalyticsOut
     inbox: InboxAnalyticsOut
     automations: AutomationAnalyticsOut
+    sales_pipeline: SalesPipelineAnalyticsOut = Field(default_factory=SalesPipelineAnalyticsOut)
     category_breakdown: list[CategoryAnalyticsOut]

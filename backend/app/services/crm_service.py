@@ -76,14 +76,24 @@ class CrmService:
         search: str = "",
         target_category: Optional[str] = None,
         consent_status: Optional[str] = None,
+        tag: Optional[str] = None,
+        lead_status: Optional[str] = None,
+        assigned_owner_id: Optional[str] = None,
     ) -> ContactListResponse:
         contacts = self.repo.list_contacts(workspace_id)
         q = search.strip().lower()
+        tag_filter = (tag or "").strip().lower()
         filtered: list[Contact] = []
         for c in contacts:
             if target_category and target_category != "ALL" and c.target_category != target_category:
                 continue
             if consent_status and consent_status != "ALL" and c.consent_status != consent_status:
+                continue
+            if lead_status and lead_status != "ALL" and c.lead_status != lead_status:
+                continue
+            if assigned_owner_id and assigned_owner_id != "ALL" and c.assigned_owner_id != assigned_owner_id:
+                continue
+            if tag_filter and tag_filter not in [str(t).lower() for t in (c.tags or [])]:
                 continue
             if q:
                 haystack = " ".join(
@@ -93,6 +103,7 @@ class CrmService:
                         c.phone_e164 or "",
                         c.email or "",
                         c.city or "",
+                        " ".join(c.tags or []),
                     ]
                 ).lower()
                 if q not in haystack:
@@ -156,6 +167,21 @@ class CrmService:
             contact.city = payload.city.strip() or None
         if payload.target_category is not None:
             contact.target_category = payload.target_category
+        if payload.tags is not None:
+            contact.tags = list(dict.fromkeys(t.strip() for t in payload.tags if t.strip()))
+        if payload.lead_status is not None:
+            contact.lead_status = payload.lead_status
+        if payload.assigned_owner_id is not None:
+            if payload.assigned_owner_id:
+                if not self.ws_repo.get_membership(workspace_id, payload.assigned_owner_id):
+                    raise AppException(
+                        status.HTTP_400_BAD_REQUEST,
+                        "Assigned owner must belong to this workspace.",
+                        code="INVALID_OWNER",
+                    )
+                contact.assigned_owner_id = payload.assigned_owner_id
+            else:
+                contact.assigned_owner_id = None
         contact.updated_at = utc_now()
         self.db.commit()
         self.db.refresh(contact)

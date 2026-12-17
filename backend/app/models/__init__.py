@@ -15,6 +15,17 @@ from app.models.operations import (
     KnowledgeDocument,
     WhatsAppAccount,
 )
+from app.models.sales_automation import (
+    Appointment,
+    AppointmentAvailability,
+    BusinessCatalogItem,
+    ChatbotConfig,
+    FollowUpSequence,
+    FollowUpTask,
+    LeadQualificationAnswer,
+    LeadQualificationFlow,
+    LeadScore,
+)
 from app.models.user import PasswordResetToken, User, UserSession
 from app.models.workspace import AuditLog, Organization, Workspace, WorkspaceMembership
 
@@ -39,4 +50,13 @@ __all__ = [
     "KnowledgeDocument",
     "CreditTransaction",
     "BulkSendRun",
+    "ChatbotConfig",
+    "BusinessCatalogItem",
+    "LeadQualificationFlow",
+    "LeadQualificationAnswer",
+    "LeadScore",
+    "AppointmentAvailability",
+    "Appointment",
+    "FollowUpSequence",
+    "FollowUpTask",
 ]

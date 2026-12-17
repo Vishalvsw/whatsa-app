@@ -24,6 +24,9 @@ def list_contacts(
     search: str = Query(default=""),
     target_category: Optional[str] = Query(default=None),
     consent_status: Optional[str] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+    lead_status: Optional[str] = Query(default=None),
+    assigned_owner_id: Optional[str] = Query(default=None),
     access: WorkspaceAccessContext = Depends(require_workspace_access("contacts:read")),
     db: Session = Depends(get_db),
 ) -> ContactListResponse:
@@ -32,6 +35,9 @@ def list_contacts(
         search=search,
         target_category=target_category,
         consent_status=consent_status,
+        tag=tag,
+        lead_status=lead_status,
+        assigned_owner_id=assigned_owner_id,
     )
 
 

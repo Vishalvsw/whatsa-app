@@ -29,6 +29,9 @@ class ContactUpdateRequest(BaseModel):
     email: Optional[EmailStr] = None
     city: Optional[str] = Field(default=None, max_length=80)
     target_category: Optional[BusinessTypeLiteral] = None
+    tags: Optional[list[str]] = Field(default=None, max_length=25)
+    assigned_owner_id: Optional[str] = Field(default=None, max_length=64)
+    lead_status: Optional[Literal["NEW", "QUALIFIED", "CONTACTED", "CONVERTED", "LOST"]] = None
 
 
 class ContactOut(BaseModel):
@@ -47,6 +50,10 @@ class ContactOut(BaseModel):
     format_status: str
     consent_status: str
     is_suppressed: bool
+    tags: list[str] = Field(default_factory=list)
+    assigned_owner_id: Optional[str] = None
+    lead_status: str = "NEW"
+    last_inbound_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 

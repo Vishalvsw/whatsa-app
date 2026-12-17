@@ -30,6 +30,12 @@ class Contact(Base, TimestampMixin):
     format_status: Mapped[str] = mapped_column(String(24), default="VALID", nullable=False)
     consent_status: Mapped[str] = mapped_column(String(24), default="MISSING", nullable=False)
     is_suppressed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tags: Mapped[list] = mapped_column(JSONType, default=list, nullable=False)
+    assigned_owner_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    lead_status: Mapped[str] = mapped_column(String(32), default="NEW", nullable=False)
+    last_inbound_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -154,6 +160,11 @@ class Conversation(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(32), default="AI_ACTIVE", nullable=False)
     assigned_agent: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     unread_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    qualification_flow_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    qualification_step: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    booking_state: Mapped[Optional[dict]] = mapped_column(JSONType, nullable=True)
+    fallback_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    first_response_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     last_message_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -177,6 +188,9 @@ class Message(Base):
     sender_type: Mapped[str] = mapped_column(String(32), nullable=False)
     sender_name: Mapped[str] = mapped_column(String(120), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    message_type: Mapped[str] = mapped_column(String(24), default="TEXT", nullable=False)
+    interactive_payload: Mapped[Optional[dict]] = mapped_column(JSONType, nullable=True)
+    meta_message_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
     delivery_status: Mapped[str] = mapped_column(String(24), default="DELIVERED", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False

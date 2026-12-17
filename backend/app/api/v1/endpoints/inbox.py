@@ -44,6 +44,8 @@ def send_message(
         conversation_id,
         body=payload.body,
         actor=access.user,
+        message_type=payload.message_type,
+        interactive_payload=payload.interactive_payload,
     )
 
 
